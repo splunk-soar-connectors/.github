@@ -262,11 +262,12 @@ Agreement, review the agreement returned by `GET /api/v2/agreement/`. In the
 queue issue as `accept_google_alert_center_issue_number` and the reviewed
 agreement ID as `reviewed_agreement_id`. Leave the other inputs empty.
 
-The workflow checks the saved draft against the connector GUID and records
-the publishing account's acceptance for that draft. It stops if the reviewed
-ID differs from the current agreement. This operation leaves the queue item
-unchanged. Use the held-item reconciliation procedure above to resume
-publication separately after confirming the earlier submit was rejected.
+The workflow checks that the saved draft matches Google Alert Center and that
+the queue recorded a definitive outdated-agreement rejection at submit. It
+records the publishing account's acceptance for the reviewed agreement ID.
+After acceptance, it clears the rejected submit marker and moves the issue
+to `splunkbase-verifying`, preserving the draft, package, and release IDs.
+The next eligible scheduled drain resumes submission from that checkpoint.
 
 #### Validation and rollout
 

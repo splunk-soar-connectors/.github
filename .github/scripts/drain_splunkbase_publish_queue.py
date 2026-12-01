@@ -545,19 +545,41 @@ def diagnose_item(args):
 
 
 def accept_google_alert_center_agreement(args) -> int:
-    """Accept the reviewed agreement for the queued Google Alert Center draft."""
+    """Accept the reviewed agreement and resume a rejected draft submission."""
     logging.basicConfig(level=logging.INFO)
     if args.issue_number <= 0 or args.reviewed_agreement_id <= 0:
         raise ValueError("Provide a positive queue issue number and reviewed agreement ID")
 
-    item = queue_from_environment().get_item(args.issue_number)
+    queue = queue_from_environment()
+    item = queue.get_item(args.issue_number, require_blocked=True)
     if item.repository != GOOGLE_ALERT_CENTER_REPOSITORY or item.appid != GOOGLE_ALERT_CENTER_APP_GUID:
         raise SplunkbaseValidationFailed("This action only accepts agreements for Google Alert Center")
 
-    state = item.verification or {}
+    state = dict(item.verification or {})
     app_id = state.get("splunkbase_app_id")
-    if state.get("publication_flow") != FLOW or not app_id:
-        raise SplunkbaseValidationFailed("The queue issue has no saved Splunkbase draft ID")
+    if (
+        state.get("publication_flow") != FLOW
+        or not app_id
+        or not state.get("package_id")
+        or not state.get("release_id")
+        or state.get("publication_requested")
+    ):
+        raise SplunkbaseValidationFailed("The queue issue has no validated, unsubmitted draft")
+
+    # A saved submit marker alone can also mean the POST outcome was unknown.
+    reason = item.attempts[-1].get("failure_reason") if item.attempts else None
+    prefix = "Splunkbase POST returned HTTP 400: "
+    try:
+        details = json.loads(reason.removeprefix(prefix)) if reason and reason.startswith(prefix) else {}
+    except ValueError:
+        details = {}
+    if (
+        state.get("pending_operation") != "submit_draft"
+        or details != {"agreement_version": ["Signed agreement version is outdated."]}
+    ):
+        raise SplunkbaseValidationFailed(
+            "No definitive outdated-agreement rejection is recorded for this draft submit"
+        )
 
     try:
         client = DraftSplunkbase(
@@ -575,6 +597,14 @@ def accept_google_alert_center_agreement(args) -> int:
                 "The saved Splunkbase ID does not identify the Google Alert Center draft"
             )
         client.accept_current_owner_agreement(app_id, args.reviewed_agreement_id)
+        state.update(pending_operation="", status="verifying")
+        queue.verify(
+            item,
+            state,
+            utc_now(),
+            "Developer Agreement accepted. Scheduled drain can resume draft submission.",
+        )
+        print(f"Queue issue #{item.issue_number} is ready for the scheduled drain.")
         return 0
     except (
         SplunkbaseResponseError,

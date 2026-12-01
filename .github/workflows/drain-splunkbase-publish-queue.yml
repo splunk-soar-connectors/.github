@@ -18,7 +18,7 @@ on:
         default: ""
 
       accept_google_alert_center_issue_number:
-        description: "Accept the Developer Agreement for this Google Alert Center queue issue"
+        description: "Accept the Google Alert Center agreement and resume this blocked queue issue"
         type: string
         required: false
         default: ""
