@@ -253,6 +253,22 @@ Setting the global switch to `false` stops new work from selecting this flow.
 Items with a saved `draft_v2` checkpoint continue through it. Existing legacy
 verification items and interrupted legacy uploads finish through their original path.
 
+#### Google Alert Center Developer Agreement
+
+<!-- Agreement acceptance instructions written by Codex. -->
+If Google Alert Center is blocked at draft submission by an outdated Developer
+Agreement, review the agreement returned by `GET /api/v2/agreement/`. In the
+**Drain Splunkbase publish queue** workflow, provide the Google Alert Center
+queue issue as `accept_google_alert_center_issue_number` and the reviewed
+agreement ID as `reviewed_agreement_id`. Leave the other inputs empty.
+
+The workflow checks that the saved draft matches Google Alert Center and that
+the queue recorded a definitive outdated-agreement rejection at submit. It
+records the publishing account's acceptance for the reviewed agreement ID.
+After acceptance, it clears the rejected submit marker and moves the issue
+to `splunkbase-verifying`, preserving the draft, package, and release IDs.
+The next eligible scheduled drain resumes submission from that checkpoint.
+
 #### Validation and rollout
 
 The [Publishing tests workflow](workflows/publishing-tests.yml) runs repository
