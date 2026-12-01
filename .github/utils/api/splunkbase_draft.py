@@ -140,7 +140,7 @@ class DraftSplunkbase(Splunkbase):
                 ) from None
         return {"Authorization": f"Bearer {data['token']}"}
 
-    def request(self, method, path, *, authenticated=True, **kwargs):
+    def request(self, method, path, *, authenticated=True, response_type=dict, **kwargs):
         if (
             authenticated
             and self.expires_at
@@ -226,7 +226,7 @@ class DraftSplunkbase(Splunkbase):
         except ValueError:
             error = SplunkbaseResponseError if method == "GET" else SplunkbaseAmbiguousUpload
             raise error(f"Splunkbase {method} returned unreadable JSON") from None
-        if not isinstance(result, dict):
+        if not isinstance(result, response_type):
             raise SplunkbaseResponseError("Splunkbase returned an invalid response shape")
         return result
 
@@ -402,6 +402,32 @@ class DraftSplunkbase(Splunkbase):
         ):
             raise SplunkbaseResponseError("Splunkbase did not report required fields")
         return missing
+
+    def accept_current_owner_agreement(self, app_id, reviewed_agreement_id):
+        """Record the owner's acceptance of the explicitly reviewed version."""
+        current = self.request("GET", "agreement/", authenticated=False).get("agreement")
+        if not isinstance(current, dict) or not current.get("version_string"):
+            raise SplunkbaseResponseError("Splunkbase did not report the current Developer Agreement")
+        if current.get("id") != reviewed_agreement_id:
+            raise SplunkbaseValidationFailed(
+                "Current Developer Agreement differs from the reviewed ID; "
+                "review the current agreement before accepting"
+            )
+
+        version = current["version_string"]
+        path = f"apps/{path_id(app_id)}/agreements/"
+        history = self.request("GET", path, response_type=list)
+        if not isinstance(history, list) or any(
+            not isinstance(record, dict) or not isinstance(record.get("version_string"), str)
+            for record in history
+        ):
+            raise SplunkbaseResponseError("Splunkbase returned invalid agreement history")
+        if any(record["version_string"] == version for record in history):
+            logging.info("Developer Agreement %s was already accepted for draft %s.", version, app_id)
+            return
+
+        self.request("POST", f"{path}{path_id(reviewed_agreement_id)}/owner_accept/")
+        logging.info("Developer Agreement %s accepted for draft %s.", version, app_id)
 
     def submit_draft(self, app_id):
         return self.request("POST", f"apps/{path_id(app_id)}/submit/", json={})
