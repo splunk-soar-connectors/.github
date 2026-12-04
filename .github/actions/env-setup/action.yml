@@ -7,8 +7,8 @@ runs:
       uses: actions/checkout@v4
       with:
         repository: ${{ github.event.pull_request.head.repo.full_name }}
-        ref: ${{ github.event.pull_request.head.ref }}
-        allow-unsafe-pr-checkout: true
+        ref: ${{ github.event.pull_request.head.sha }}
+        persist-credentials: false
 
     - name: Set up Python 3.13
       uses: actions/setup-python@v5

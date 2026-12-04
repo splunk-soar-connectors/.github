@@ -1,11 +1,14 @@
 name: Reusable Push Workflow
 
 on:
-  pull_request_target:
+  pull_request:
     types:
       - opened
       - synchronize
       - reopened
+
+permissions:
+  contents: read
 
 jobs:
   contract-diff:
@@ -29,7 +32,6 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           path: head
           persist-credentials: false
-          allow-unsafe-pr-checkout: true
 
       - name: Check out contract checker
         uses: actions/checkout@v4
@@ -58,6 +60,9 @@ jobs:
           if-no-files-found: error
 
   contract-report:
+    if: >-
+      github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id
+      && github.event.pull_request.user.login != 'dependabot[bot]'
     needs: contract-diff
     runs-on: ubuntu-latest
     concurrency:
@@ -91,7 +96,11 @@ jobs:
 
   pr-labeling:
     runs-on: ubuntu-latest
-    if: github.repository != 'splunk-soar-connectors/.github' && github.event.action == 'opened'
+    if: >-
+      github.repository != 'splunk-soar-connectors/.github'
+      && github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id
+      && github.event.pull_request.user.login != 'dependabot[bot]'
+      && github.event.action == 'opened'
     permissions:
       issues: write
       pull-requests: write
@@ -117,8 +126,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ github.event.pull_request.head.repo.full_name }}
-          ref: ${{ github.event.pull_request.head.ref }}
-          allow-unsafe-pr-checkout: true
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
 
       - name: Detect App Type
         id: detect
@@ -159,7 +168,6 @@ jobs:
           repository: ${{ github.event.pull_request.head.repo.full_name }}
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
-          allow-unsafe-pr-checkout: true
 
       - name: Set up SDKfied app environment
         uses: splunk-soar-connectors/.github/.github/actions/sdkfied-app-setup@main
@@ -192,7 +200,10 @@ jobs:
 
   semantic-release-preview:
     runs-on: ubuntu-latest
-    if: github.repository != 'splunk-soar-connectors/.github'
+    if: >-
+      github.repository != 'splunk-soar-connectors/.github'
+      && github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id
+      && github.event.pull_request.user.login != 'dependabot[bot]'
     permissions:
       contents: write
       issues: write
@@ -205,7 +216,6 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
           persist-credentials: false
-          allow-unsafe-pr-checkout: true
 
       - name: Check out shared workflow files
         uses: actions/checkout@v4
@@ -213,6 +223,7 @@ jobs:
           repository: splunk-soar-connectors/.github
           ref: main
           path: dotgithub
+          persist-credentials: false
 
       - name: Set up NodeJS
         uses: actions/setup-node@v4
@@ -271,6 +282,10 @@ jobs:
           fi
 
   compile:
+    # The build and all jobs using the test labs depend on compile succeeding.
+    if: >-
+      github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id
+      && github.event.pull_request.user.login != 'dependabot[bot]'
     runs-on:
       - codebuild-integration-tests-${{ github.run_id }}-${{ github.run_attempt }}
       - image:custom-linux-875003031410.dkr.ecr.us-west-2.amazonaws.com/soar-connectors/pytest:6abbbe275a28d5b8bf18d3384a19aa68e9c242d0
@@ -283,8 +298,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ github.event.pull_request.head.repo.full_name }}
-          ref: ${{ github.event.pull_request.head.ref }}
-          allow-unsafe-pr-checkout: true
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
 
       - name: Setup SDKfied App Environment
         if: env.IS_SDKFIED == 'true'
@@ -319,8 +334,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: ${{ github.event.pull_request.head.repo.full_name }}
-          ref: ${{ github.event.pull_request.head.ref }}
-          allow-unsafe-pr-checkout: true
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
 
       - name: Build Application
         if: env.IS_SDKFIED == 'false'
@@ -360,8 +375,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ github.event.pull_request.head.repo.full_name }}
-          ref: ${{ github.event.pull_request.head.ref }}
-          allow-unsafe-pr-checkout: true
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
 
       - name: Setup Python 3.13 for SDKfied apps
         if: env.IS_SDKFIED == 'true'
@@ -414,8 +429,8 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: ${{ github.event.pull_request.head.repo.full_name }}
-          ref: ${{ github.event.pull_request.head.ref }}
-          allow-unsafe-pr-checkout: true
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
 
       - name: Setup SDKfied App Environment
         if: env.IS_SDKFIED == 'true'
@@ -474,6 +489,9 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
 
       - name: Download app tar file
         uses: actions/download-artifact@v4
@@ -546,6 +564,9 @@ jobs:
           echo "ip=$ip" >> "$GITHUB_OUTPUT"
           echo "AWS_PHANTOM_URL=https://$ip" >> "$GITHUB_ENV"
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
 
       - name: Download app tar file
         uses: actions/download-artifact@v4
@@ -599,6 +620,9 @@ jobs:
       NUM_TEST_RETRIES: ${{ vars.NUM_TEST_RETRIES }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
 
       - name: Download app tar file
         uses: actions/download-artifact@v4
