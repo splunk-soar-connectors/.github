@@ -192,14 +192,10 @@ jobs:
   distribute-production:
     needs: distribute-staging
     if: github.ref == 'refs/heads/main'
-    environment: production
-    permissions:
-      actions: read
-      contents: read
     runs-on:
       - codebuild-integration-tests-${{ github.run_id }}-${{ github.run_attempt }}
       - image:custom-linux-875003031410.dkr.ecr.us-west-2.amazonaws.com/soar-connectors/pytest:6abbbe275a28d5b8bf18d3384a19aa68e9c242d0
-    timeout-minutes: 45
+    timeout-minutes: 5
     steps:
       - name: Check out distribution action
         uses: actions/checkout@v4

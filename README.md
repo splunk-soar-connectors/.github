@@ -49,24 +49,23 @@ After release assets are published, both the automatic release workflow and
 **Publish existing connector release** start a Playground pipeline on
 `soar-services` `main`. Staging starts after Playground succeeds.
 
-The automatic workflow ends distribution at Staging. In **Publish existing
-connector release**, an authorized reviewer can open **Review deployments**
-in the run to approve Production after Staging succeeds. The job verifies
-the recorded approval and submits the same release archive URL and SHA-256
-used in Staging. GitLab uses its production deployment configuration to
-select active cells with connector publishing enabled and runs one job per
-cell in parallel. The Production job depends on the repository's
-`production` environment and its required reviewers.
+The automatic release workflow ends distribution at Staging. **Publish
+existing connector release** automatically creates a Production pipeline after
+Staging succeeds, using the same archive URL and SHA-256. GitLab uses its
+deployment configuration to select active cells with connector publishing
+enabled. An authorized operator selects **Run** on each protected cell job
+they approve. The approved jobs can run independently in parallel.
 
 All three distribution jobs use the existing CodeBuild runner's
 `GITLAB_API_TOKEN`. Each GitHub job summary links the GitLab pipeline and shows
-its outcome. The Production summary also links the per-cell jobs and reports
-their outcomes. The job waits up to 25 minutes for Playground or Staging and up
-to 40 minutes for Production.
+its outcome. Playground and Staging wait up to 25 minutes for installation.
+The Production summary links the cell jobs and shows their status at handoff.
+Open GitLab for approvals and installation results.
 
 After an uncertain trigger or monitoring failure, inspect GitLab before retrying
-to avoid duplicate runs. To retry distribution, rerun the failed GitHub job so
-it reuses the existing release assets.
+to avoid duplicate runs. If a Production cell job fails, retry that job in
+GitLab. If GitLab never received the trigger, rerun the failed GitHub job to
+reuse the existing release assets.
 
 ## Connector contract summaries
 

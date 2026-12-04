@@ -1,5 +1,5 @@
 name: Trigger connector distribution
-description: Start soar-services CI and wait for connector distribution to succeed.
+description: Start soar-services CI and report connector distribution or the production handoff.
 inputs:
   repository:
     description: Owner and name of the connector repository.
@@ -26,7 +26,7 @@ outputs:
 runs:
   using: composite
   steps:
-    - name: Trigger and monitor soar-services pipeline
+    - name: Trigger soar-services pipeline
       id: distribute
       shell: bash
       env:
@@ -51,7 +51,6 @@ runs:
               '[.assets[] | select(.name == $name)] | select(length == 1) | .[0]' <<< "$release")
             archive_url=$(jq -er '.browser_download_url | select(startswith("https://github.com/") and (test("[[:space:]]") | not))' <<< "$archive")
             sha256=$(jq -er '.digest | select(type == "string") | select(test("^sha256:[0-9a-f]{64}$")) | ltrimstr("sha256:")' <<< "$archive")
-            timeout_minutes=25
             ;;
           production)
             archive_url=${STAGED_ARCHIVE_URL:-}
@@ -61,15 +60,6 @@ runs:
               echo "Production requires the archive URL and digest verified in staging." >&2
               exit 1
             fi
-            # A missing environment can be auto-created without required reviewers.
-            if ! curl --fail --silent --show-error --connect-timeout 10 --max-time 60 \
-              --header "Authorization: Bearer $GITHUB_TOKEN" \
-              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" \
-              | jq -e 'any(.[]; .state == "approved" and any(.environments[]; .name == "production"))' >/dev/null; then
-              echo "Production requires a recorded GitHub environment approval for this run." >&2
-              exit 1
-            fi
-            timeout_minutes=40
             ;;
           *) echo "Unsupported connector environment" >&2; exit 1 ;;
         esac
@@ -85,14 +75,20 @@ runs:
         echo "Started $CONNECTOR_ENVIRONMENT connector publication: $pipeline_url"
         echo "### $CONNECTOR_ENVIRONMENT connector distribution" >> "$GITHUB_STEP_SUMMARY"
         echo "[GitLab pipeline]($pipeline_url)" >> "$GITHUB_STEP_SUMMARY"
-        report_production_jobs() {
-          local jobs
-          jobs=$(curl --fail --silent --show-error --connect-timeout 10 --max-time 60 \
-            --header "PRIVATE-TOKEN: $gitlab_token" "$pipeline_api/pipelines/$pipeline_id/jobs?per_page=100") || return 1
-          jobs=$(jq -ce 'map(select(.name | test("^publish production scs[0-9]+-[a-z0-9]+ connector$"))) | select(length > 0)' <<< "$jobs") || return 1
-          jq -r '.[] | "- [\(.name)](\(.web_url)) — \(.status)"' <<< "$jobs" >> "$GITHUB_STEP_SUMMARY" || return 1
-          jq -e 'all(.status == "success")' <<< "$jobs" >/dev/null
-        }
+        if [[ "$CONNECTOR_ENVIRONMENT" == production ]]; then
+          if ! cell_jobs=$(curl --fail --silent --show-error --connect-timeout 10 --max-time 60 \
+            --retry 3 --retry-delay 5 --retry-max-time 45 \
+            --header "PRIVATE-TOKEN: $gitlab_token" "$pipeline_api/pipelines/$pipeline_id/jobs?per_page=100" \
+            | jq -er 'map(select(.name | test("^publish production scs[0-9]+-[a-z0-9]+ connector$")))
+              | select(length > 0) | .[] | "- [\(.name)](\(.web_url)) — \(.status)"'); then
+            echo "Could not list production cell jobs. Inspect $pipeline_url before retrying." >&2
+            exit 1
+          fi
+          printf '\nIn GitLab, select Run for each cell you approve. The list shows their status at handoff.\n\n%s\n' "$cell_jobs" >> "$GITHUB_STEP_SUMMARY"
+          printf 'archive_url=%s\nsha256=%s\n' "$archive_url" "$sha256" >> "$GITHUB_OUTPUT"
+          exit 0
+        fi
+        timeout_minutes=25
         deadline=$(( $(date +%s) + timeout_minutes * 60 ))
         while (( $(date +%s) < deadline )); do
           pipeline=$(curl --fail --silent --show-error --connect-timeout 10 --max-time 60 \
@@ -102,19 +98,12 @@ runs:
           echo "$CONNECTOR_ENVIRONMENT pipeline status: $status"
           case "$status" in
             success)
-              if [[ "$CONNECTOR_ENVIRONMENT" == production ]] && ! report_production_jobs; then
-                echo "Could not verify successful production cell jobs: $pipeline_url" >&2
-                exit 1
-              fi
               echo "Result: success" >> "$GITHUB_STEP_SUMMARY"
               printf 'archive_url=%s\nsha256=%s\n' "$archive_url" "$sha256" >> "$GITHUB_OUTPUT"
               exit 0
               ;;
             created|waiting_for_resource|preparing|pending|running|scheduled) ;;
             *)
-              if [[ "$CONNECTOR_ENVIRONMENT" == production ]]; then
-                report_production_jobs || true
-              fi
               echo "Result: $status" >> "$GITHUB_STEP_SUMMARY"
               echo "Distribution did not succeed: $pipeline_url ($status)" >&2
               exit 1
@@ -122,9 +111,6 @@ runs:
           esac
           sleep 15
         done
-        if [[ "$CONNECTOR_ENVIRONMENT" == production ]]; then
-          report_production_jobs || true
-        fi
         echo "Result: monitoring timed out" >> "$GITHUB_STEP_SUMMARY"
         echo "Timed out after $timeout_minutes minutes; inspect $pipeline_url before retrying." >&2
         exit 1
