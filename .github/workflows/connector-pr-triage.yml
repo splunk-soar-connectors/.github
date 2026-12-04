@@ -1,0 +1,26 @@
+name: Connector PR triage
+
+on:
+  pull_request_target:
+    types: [opened]
+
+permissions: {}
+
+jobs:
+  pr-labeling:
+    if: github.repository_owner == 'splunk-soar-connectors' && github.repository != 'splunk-soar-connectors/.github' && github.event.action == 'opened'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Assign PR labels
+        # Use the reviewed central action. PR content is read as JSON through the API.
+        uses: splunk-soar-connectors/.github/.github/actions/pr-labeling@af1370cb7b9683f7ffe127cf67fd8f8c7ab3a321
+        with:
+          github-token: ${{ github.token }}
+          jira-user: ${{ secrets.JIRA_USER }}
+          jira-api-key: ${{ secrets.JIRA_API_KEY }}
+          repo-name: ${{ github.repository }}
+          pr-number: ${{ github.event.pull_request.number }}

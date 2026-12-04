@@ -1,0 +1,123 @@
+name: Connector PR checks
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  contract-diff:
+    if: github.repository_owner == 'splunk-soar-connectors' && github.repository != 'splunk-soar-connectors/.github'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out base connector
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          path: base
+          persist-credentials: false
+
+      - name: Check out PR connector
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          path: head
+          persist-credentials: false
+
+      - name: Check out contract checker
+        uses: actions/checkout@v4
+        with:
+          repository: splunk-soar-connectors/.github
+          ref: main
+          path: tooling
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Install SDK manifest runner
+        run: python -m pip install 'uv==0.12.0'
+
+      - name: Compare contracts
+        run: python tooling/.github/scripts/contract_diff.py base head contract-report/report.json
+
+      - name: Summarize contract changes
+        run: |
+          PYTHONPATH=tooling/.github/scripts python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          from report_contract_changes import summary
+
+          changes = json.loads(Path('contract-report/report.json').read_text())['changes']
+          with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a') as output:
+              print(summary(changes), file=output)
+          PY
+
+  pytest:
+    if: github.repository_owner == 'splunk-soar-connectors' && github.repository != 'splunk-soar-connectors/.github'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out PR connector
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Find the SDK project
+        id: project
+        run: |
+          lockfile=$(find . -name uv.lock -type f -print -quit)
+          if [[ -n "$lockfile" ]]; then
+            project=$(dirname "$lockfile")
+            if [[ "$project" == *$'\n'* || "$project" == *$'\r'* ]]; then
+              echo '::error::The SDK project path contains a newline.'
+              exit 1
+            fi
+            printf 'directory=%s\n' "$project" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Python
+        if: steps.project.outputs.directory != ''
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Install uv
+        if: steps.project.outputs.directory != ''
+        run: python -m pip install 'uv==0.12.0'
+
+      - name: Run SDK tests
+        if: steps.project.outputs.directory != ''
+        env:
+          UV_LOCK_DIRECTORY: ${{ steps.project.outputs.directory }}
+        run: |
+          pytest_exit_code=0
+          uv run --locked --project "$UV_LOCK_DIRECTORY" python -m pytest || pytest_exit_code=$?
+          if [[ "$pytest_exit_code" -eq 5 ]]; then
+            echo 'No tests were collected.'
+            exit 0
+          fi
+          exit "$pytest_exit_code"
+
+  pre-commit:
+    if: github.repository_owner == 'splunk-soar-connectors' && github.repository != 'splunk-soar-connectors/.github'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out PR connector
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Run pre-commit
+        uses: splunk-soar-connectors/.github/.github/actions/pre-commit@main
