@@ -50,11 +50,13 @@ After release assets are published, both the automatic release workflow and
 `soar-services` `main`. Staging starts after Playground succeeds.
 
 The automatic workflow ends distribution at Staging. In **Publish existing
-connector release**, an authorized reviewer can approve the GitHub Production
-job after Staging succeeds. The job verifies the recorded approval and submits
-the same release archive URL and SHA-256 used in Staging. GitLab then publishes
-to all eligible production cells in parallel. The Production job depends on
-the repository's `production` environment and its required reviewers.
+connector release**, an authorized reviewer can open **Review deployments**
+in the run to approve Production after Staging succeeds. The job verifies
+the recorded approval and submits the same release archive URL and SHA-256
+used in Staging. GitLab uses its production deployment configuration to
+select active cells with connector publishing enabled and runs one job per
+cell in parallel. The Production job depends on the repository's
+`production` environment and its required reviewers.
 
 All three distribution jobs use the existing CodeBuild runner's
 `GITLAB_API_TOKEN`. Each GitHub job summary links the GitLab pipeline and shows
