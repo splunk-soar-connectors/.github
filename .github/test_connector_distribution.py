@@ -153,9 +153,21 @@ def test_release_asset_triggers_protected_main_with_exact_inputs(trigger, target
 @pytest.mark.parametrize("cell_status", [None, "success", "failed", "manual"])
 def test_production_submits_the_staged_archive_and_checks_cell_jobs(trigger, cell_status):
     run, _, response = trigger
-    job_name = "publish production scs002-pdx10 connector"
-    job_url = PIPELINE_URL.rsplit("/", 2)[0] + "/jobs/456"
-    jobs = [{"name": job_name, "web_url": job_url, "status": cell_status}] if cell_status else []
+    jobs = []
+    if cell_status:
+        job_prefix = PIPELINE_URL.rsplit("/", 2)[0] + "/jobs"
+        jobs = [
+            {
+                "name": "publish production scs002-pdx10 connector",
+                "web_url": f"{job_prefix}/456",
+                "status": cell_status,
+            },
+            {
+                "name": "publish production scs003-iad10 connector",
+                "web_url": f"{job_prefix}/457",
+                "status": "success",
+            },
+        ]
     (response.parent / "jobs.json").write_text(json.dumps(jobs))
     result, calls = run(**PRODUCTION)
 
@@ -177,8 +189,8 @@ def test_production_submits_the_staged_archive_and_checks_cell_jobs(trigger, cel
     assert "test-production-token" not in result.stdout + result.stderr
     summary = (response.parent / "summary.md").read_text()
     assert PIPELINE_URL in summary
-    if cell_status:
-        assert f"[{job_name}]({job_url}) — {cell_status}" in summary
+    for job in jobs:
+        assert f"[{job['name']}]({job['web_url']}) — {job['status']}" in summary
 
 
 @pytest.mark.parametrize(
