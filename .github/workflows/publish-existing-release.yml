@@ -168,6 +168,9 @@ jobs:
 
   distribute-staging:
     needs: distribute-playground
+    outputs:
+      archive_url: ${{ steps.distribution.outputs.archive_url }}
+      sha256: ${{ steps.distribution.outputs.sha256 }}
     runs-on:
       - codebuild-integration-tests-${{ github.run_id }}-${{ github.run_attempt }}
       - image:custom-linux-875003031410.dkr.ecr.us-west-2.amazonaws.com/soar-connectors/pytest:6abbbe275a28d5b8bf18d3384a19aa68e9c242d0
@@ -179,8 +182,34 @@ jobs:
           persist-credentials: false
 
       - name: Trigger connector distribution
+        id: distribution
         uses: ./.github/actions/trigger-connector-distribution
         with:
           repository: splunk-soar-connectors/${{ inputs.connector }}
           release_tag: ${{ inputs.release_tag }}
           environment: staging
+
+  distribute-production:
+    needs: distribute-staging
+    if: github.ref == 'refs/heads/main'
+    environment: production
+    runs-on:
+      - codebuild-integration-tests-${{ github.run_id }}-${{ github.run_attempt }}
+      - image:custom-linux-875003031410.dkr.ecr.us-west-2.amazonaws.com/soar-connectors/pytest:6abbbe275a28d5b8bf18d3384a19aa68e9c242d0
+    timeout-minutes: 45
+    steps:
+      - name: Check out distribution action
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Trigger production connector distribution
+        uses: ./.github/actions/trigger-connector-distribution
+        env:
+          GITLAB_PRODUCTION_API_TOKEN: ${{ secrets.GITLAB_PRODUCTION_API_TOKEN }}
+        with:
+          repository: splunk-soar-connectors/${{ inputs.connector }}
+          release_tag: ${{ inputs.release_tag }}
+          environment: production
+          archive_url: ${{ needs.distribute-staging.outputs.archive_url }}
+          sha256: ${{ needs.distribute-staging.outputs.sha256 }}

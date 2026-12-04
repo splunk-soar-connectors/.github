@@ -8,60 +8,106 @@ inputs:
     description: Existing release containing the published connector package.
     required: true
   environment:
-    description: Target environment (playground or staging).
+    description: Target environment (playground, staging, or production).
     required: true
+  archive_url:
+    description: Archive URL verified in staging for a production promotion.
+    required: false
+  sha256:
+    description: Archive digest verified in staging for a production promotion.
+    required: false
+outputs:
+  archive_url:
+    description: The archive URL sent to GitLab.
+    value: ${{ steps.distribute.outputs.archive_url }}
+  sha256:
+    description: The archive digest sent to GitLab.
+    value: ${{ steps.distribute.outputs.sha256 }}
 runs:
   using: composite
   steps:
     - name: Trigger and monitor soar-services pipeline
+      id: distribute
       shell: bash
       env:
         GITHUB_TOKEN: ${{ github.token }}
         RELEASE_REPOSITORY: ${{ inputs.repository }}
         RELEASE_TAG: ${{ inputs.release_tag }}
         CONNECTOR_ENVIRONMENT: ${{ inputs.environment }}
+        STAGED_ARCHIVE_URL: ${{ inputs.archive_url }}
+        STAGED_SHA256: ${{ inputs.sha256 }}
       run: |
         set -euo pipefail
-        : "${GITLAB_API_TOKEN:?GITLAB_API_TOKEN must be available on the CodeBuild runner}"
+        pipeline_api=https://cd.splunkdev.com/api/v4/projects/265010
         case "$CONNECTOR_ENVIRONMENT" in
-          playground|staging) ;;
+          playground|staging)
+            gitlab_token=${GITLAB_API_TOKEN:?GITLAB_API_TOKEN must be available on the CodeBuild runner}
+            encoded_tag=$(jq -rn --arg tag "$RELEASE_TAG" '$tag | @uri')
+            release=$(curl --fail --silent --show-error --connect-timeout 10 --max-time 60 \
+              --header "Authorization: Bearer $GITHUB_TOKEN" \
+              "https://api.github.com/repos/$RELEASE_REPOSITORY/releases/tags/$encoded_tag")
+            archive_name="${RELEASE_REPOSITORY##*/}.tgz"
+            archive=$(jq -er --arg name "$archive_name" \
+              '[.assets[] | select(.name == $name)] | select(length == 1) | .[0]' <<< "$release")
+            archive_url=$(jq -er '.browser_download_url | select(startswith("https://github.com/") and (test("[[:space:]]") | not))' <<< "$archive")
+            sha256=$(jq -er '.digest | select(type == "string") | select(test("^sha256:[0-9a-f]{64}$")) | ltrimstr("sha256:")' <<< "$archive")
+            timeout_minutes=25
+            ;;
+          production)
+            gitlab_token=${GITLAB_PRODUCTION_API_TOKEN:?Production requires the approved environment credential}
+            archive_url=${STAGED_ARCHIVE_URL:-}
+            sha256=${STAGED_SHA256:-}
+            if [[ "$archive_url" != "https://github.com/$RELEASE_REPOSITORY/releases/download/"*"/${RELEASE_REPOSITORY##*/}.tgz" ||
+                  "$archive_url" == *[[:space:]]* || ! "$sha256" =~ ^[0-9a-f]{64}$ ]]; then
+              echo "Production requires the archive URL and digest verified in staging." >&2
+              exit 1
+            fi
+            timeout_minutes=40
+            ;;
           *) echo "Unsupported connector environment" >&2; exit 1 ;;
         esac
-        encoded_tag=$(jq -rn --arg tag "$RELEASE_TAG" '$tag | @uri')
-        release=$(curl --fail --silent --show-error --connect-timeout 10 --max-time 60 \
-          --header "Authorization: Bearer $GITHUB_TOKEN" \
-          "https://api.github.com/repos/$RELEASE_REPOSITORY/releases/tags/$encoded_tag")
-        archive_name="${RELEASE_REPOSITORY##*/}.tgz"
-        archive=$(jq -er --arg name "$archive_name" \
-          '[.assets[] | select(.name == $name)] | select(length == 1) | .[0]' <<< "$release")
-        archive_url=$(jq -er '.browser_download_url | select(startswith("https://github.com/"))' <<< "$archive")
-        sha256=$(jq -er '.digest | select(type == "string") | select(test("^sha256:[0-9a-f]{64}$")) | ltrimstr("sha256:")' <<< "$archive")
         payload=$(jq -n --arg url "$archive_url" --arg sha256 "$sha256" --arg environment "$CONNECTOR_ENVIRONMENT" \
-          '{ref: "main", inputs: {"connector-archive-url": $url, "connector-sha256": $sha256, "connector-environment": $environment}}')
+          '{ref: "main", inputs: ({"connector-archive-url": $url, "connector-sha256": $sha256, "connector-environment": $environment}
+            + (if $environment == "production" then {"pipeline": "publish-connector"} else {} end))}')
         response=$(curl --fail --silent --show-error --connect-timeout 10 --max-time 60 \
-          --request POST --header "PRIVATE-TOKEN: $GITLAB_API_TOKEN" \
+          --request POST --header "PRIVATE-TOKEN: $gitlab_token" \
           --header "Content-Type: application/json" --data-binary "$payload" \
-          "https://cd.splunkdev.com/api/v4/projects/265010/pipeline")
+          "$pipeline_api/pipeline")
         pipeline_url=$(jq -er 'select(.id | type == "number") | .web_url | select(startswith("https://cd.splunkdev.com/"))' <<< "$response")
         pipeline_id=$(jq -er '.id | select(type == "number")' <<< "$response")
         echo "Started $CONNECTOR_ENVIRONMENT connector publication: $pipeline_url"
         echo "### $CONNECTOR_ENVIRONMENT connector distribution" >> "$GITHUB_STEP_SUMMARY"
         echo "[GitLab pipeline]($pipeline_url)" >> "$GITHUB_STEP_SUMMARY"
-        deadline=$(( $(date +%s) + 1500 ))
+        report_production_jobs() {
+          local jobs
+          jobs=$(curl --fail --silent --show-error --connect-timeout 10 --max-time 60 \
+            --header "PRIVATE-TOKEN: $gitlab_token" "$pipeline_api/pipelines/$pipeline_id/jobs?per_page=100") || return 1
+          jobs=$(jq -ce 'map(select(.name | test("^publish production scs[0-9]+-[a-z0-9]+ connector$"))) | select(length > 0)' <<< "$jobs") || return 1
+          jq -r '.[] | "- [\(.name)](\(.web_url)) — \(.status)"' <<< "$jobs" >> "$GITHUB_STEP_SUMMARY" || return 1
+          jq -e 'all(.status == "success")' <<< "$jobs" >/dev/null
+        }
+        deadline=$(( $(date +%s) + timeout_minutes * 60 ))
         while (( $(date +%s) < deadline )); do
           pipeline=$(curl --fail --silent --show-error --connect-timeout 10 --max-time 60 \
             --retry 3 --retry-delay 5 --retry-max-time 45 \
-            --header "PRIVATE-TOKEN: $GITLAB_API_TOKEN" \
-            "https://cd.splunkdev.com/api/v4/projects/265010/pipelines/$pipeline_id")
+            --header "PRIVATE-TOKEN: $gitlab_token" "$pipeline_api/pipelines/$pipeline_id")
           status=$(jq -er '.status | select(type == "string")' <<< "$pipeline")
           echo "$CONNECTOR_ENVIRONMENT pipeline status: $status"
           case "$status" in
             success)
+              if [[ "$CONNECTOR_ENVIRONMENT" == production ]] && ! report_production_jobs; then
+                echo "Could not verify successful production cell jobs: $pipeline_url" >&2
+                exit 1
+              fi
               echo "Result: success" >> "$GITHUB_STEP_SUMMARY"
+              printf 'archive_url=%s\nsha256=%s\n' "$archive_url" "$sha256" >> "$GITHUB_OUTPUT"
               exit 0
               ;;
             created|waiting_for_resource|preparing|pending|running|scheduled) ;;
             *)
+              if [[ "$CONNECTOR_ENVIRONMENT" == production ]]; then
+                report_production_jobs || true
+              fi
               echo "Result: $status" >> "$GITHUB_STEP_SUMMARY"
               echo "Distribution did not succeed: $pipeline_url ($status)" >&2
               exit 1
@@ -69,6 +115,9 @@ runs:
           esac
           sleep 15
         done
+        if [[ "$CONNECTOR_ENVIRONMENT" == production ]]; then
+          report_production_jobs || true
+        fi
         echo "Result: monitoring timed out" >> "$GITHUB_STEP_SUMMARY"
-        echo "Timed out after 25 minutes; inspect $pipeline_url before retrying." >&2
+        echo "Timed out after $timeout_minutes minutes; inspect $pipeline_url before retrying." >&2
         exit 1
