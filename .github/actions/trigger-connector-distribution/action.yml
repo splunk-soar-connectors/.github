@@ -39,9 +39,9 @@ runs:
       run: |
         set -euo pipefail
         pipeline_api=https://cd.splunkdev.com/api/v4/projects/265010
+        gitlab_token=${GITLAB_API_TOKEN:?GITLAB_API_TOKEN must be available on the CodeBuild runner}
         case "$CONNECTOR_ENVIRONMENT" in
           playground|staging)
-            gitlab_token=${GITLAB_API_TOKEN:?GITLAB_API_TOKEN must be available on the CodeBuild runner}
             encoded_tag=$(jq -rn --arg tag "$RELEASE_TAG" '$tag | @uri')
             release=$(curl --fail --silent --show-error --connect-timeout 10 --max-time 60 \
               --header "Authorization: Bearer $GITHUB_TOKEN" \
@@ -54,12 +54,19 @@ runs:
             timeout_minutes=25
             ;;
           production)
-            gitlab_token=${GITLAB_PRODUCTION_API_TOKEN:?Production requires the approved environment credential}
             archive_url=${STAGED_ARCHIVE_URL:-}
             sha256=${STAGED_SHA256:-}
             if [[ "$archive_url" != "https://github.com/$RELEASE_REPOSITORY/releases/download/"*"/${RELEASE_REPOSITORY##*/}.tgz" ||
                   "$archive_url" == *[[:space:]]* || ! "$sha256" =~ ^[0-9a-f]{64}$ ]]; then
               echo "Production requires the archive URL and digest verified in staging." >&2
+              exit 1
+            fi
+            # A missing environment can be auto-created without required reviewers.
+            if ! curl --fail --silent --show-error --connect-timeout 10 --max-time 60 \
+              --header "Authorization: Bearer $GITHUB_TOKEN" \
+              "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/approvals" \
+              | jq -e 'any(.[]; .state == "approved" and any(.environments[]; .name == "production"))' >/dev/null; then
+              echo "Production requires a recorded GitHub environment approval for this run." >&2
               exit 1
             fi
             timeout_minutes=40

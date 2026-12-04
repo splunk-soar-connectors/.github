@@ -193,6 +193,9 @@ jobs:
     needs: distribute-staging
     if: github.ref == 'refs/heads/main'
     environment: production
+    permissions:
+      actions: read
+      contents: read
     runs-on:
       - codebuild-integration-tests-${{ github.run_id }}-${{ github.run_attempt }}
       - image:custom-linux-875003031410.dkr.ecr.us-west-2.amazonaws.com/soar-connectors/pytest:6abbbe275a28d5b8bf18d3384a19aa68e9c242d0
@@ -205,8 +208,6 @@ jobs:
 
       - name: Trigger production connector distribution
         uses: ./.github/actions/trigger-connector-distribution
-        env:
-          GITLAB_PRODUCTION_API_TOKEN: ${{ secrets.GITLAB_PRODUCTION_API_TOKEN }}
         with:
           repository: splunk-soar-connectors/${{ inputs.connector }}
           release_tag: ${{ inputs.release_tag }}

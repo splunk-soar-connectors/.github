@@ -18,7 +18,6 @@ DIGEST = "a" * 64
 PIPELINE_URL = "https://cd.splunkdev.com/security-automation-response/soar-services/-/pipelines/123"
 PRODUCTION = {
     "CONNECTOR_ENVIRONMENT": "production",
-    "GITLAB_PRODUCTION_API_TOKEN": "test-production-token",
     "STAGED_ARCHIVE_URL": ARCHIVE_URL,
     "STAGED_SHA256": DIGEST,
 }
@@ -42,6 +41,10 @@ def trigger(tmp_path):
     )
     response = tmp_path / "pipeline.json"
     response.write_text(json.dumps({"id": 123, "web_url": PIPELINE_URL}))
+    approvals = tmp_path / "approvals.json"
+    approvals.write_text(
+        json.dumps([{"state": "approved", "environments": [{"name": "production"}]}])
+    )
     calls = tmp_path / "calls.jsonl"
     statuses = tmp_path / "statuses.json"
     statuses.write_text(json.dumps(["success"]))
@@ -61,7 +64,9 @@ def trigger(tmp_path):
         "args = sys.argv[1:]\n"
         'with open(os.environ["TEST_CALLS"], "a") as output:\n'
         '    output.write(json.dumps(args) + "\\n")\n'
-        'if args[-1].startswith("https://api.github.com/"):\n'
+        'if args[-1].endswith("/actions/runs/1234/approvals"):\n'
+        '    print(pathlib.Path(os.environ["TEST_APPROVALS"]).read_text())\n'
+        'elif args[-1].startswith("https://api.github.com/"):\n'
         '    print(pathlib.Path(os.environ["TEST_RELEASE"]).read_text())\n'
         'elif args[-1] == "https://cd.splunkdev.com/api/v4/projects/265010/pipeline":\n'
         '    if os.environ.get("TEST_POST_FAIL"):\n'
@@ -86,6 +91,7 @@ def trigger(tmp_path):
         "PATH": f"{tmp_path}:{os.environ['PATH']}",
         "TEST_CALLS": str(calls),
         "TEST_RELEASE": str(release),
+        "TEST_APPROVALS": str(approvals),
         "TEST_RESPONSE": str(response),
         "TEST_STATUSES": str(statuses),
         "TEST_CLOCK": str(clock),
@@ -95,8 +101,10 @@ def trigger(tmp_path):
         "RELEASE_TAG": "1.2.3",
         "CONNECTOR_ENVIRONMENT": "playground",
         "GITHUB_TOKEN": "test-github-token",
+        "GITHUB_API_URL": "https://api.github.com",
+        "GITHUB_REPOSITORY": "splunk-soar-connectors/.github",
+        "GITHUB_RUN_ID": "1234",
         "GITLAB_API_TOKEN": "test-gitlab-token",
-        "GITLAB_PRODUCTION_API_TOKEN": "",
     }
 
     def run(**overrides):
@@ -172,8 +180,14 @@ def test_production_submits_the_staged_archive_and_checks_cell_jobs(trigger, cel
     result, calls = run(**PRODUCTION)
 
     assert (result.returncode == 0) == (cell_status == "success"), result.stderr
-    assert len(calls) == 3
-    create, poll, list_jobs = calls
+    assert len(calls) == 4
+    review, create, poll, list_jobs = calls
+    assert (
+        review[-1]
+        == "https://api.github.com/repos/splunk-soar-connectors/.github/actions/runs/1234/approvals"
+    )
+    assert "Authorization: Bearer test-github-token" in review
+    assert "test-gitlab-token" not in " ".join(review)
     assert json.loads(create[create.index("--data-binary") + 1]) == {
         "ref": "main",
         "inputs": {
@@ -185,8 +199,8 @@ def test_production_submits_the_staged_archive_and_checks_cell_jobs(trigger, cel
     }
     assert poll[-1].endswith("/pipelines/123")
     assert list_jobs[-1].endswith("/pipelines/123/jobs?per_page=100")
-    assert all("PRIVATE-TOKEN: test-production-token" in call for call in calls)
-    assert "test-production-token" not in result.stdout + result.stderr
+    assert all("PRIVATE-TOKEN: test-gitlab-token" in call for call in (create, poll, list_jobs))
+    assert "test-gitlab-token" not in result.stdout + result.stderr
     summary = (response.parent / "summary.md").read_text()
     assert PIPELINE_URL in summary
     for job in jobs:
@@ -196,7 +210,7 @@ def test_production_submits_the_staged_archive_and_checks_cell_jobs(trigger, cel
 @pytest.mark.parametrize(
     "overrides",
     [
-        {"GITLAB_PRODUCTION_API_TOKEN": ""},
+        {"GITLAB_API_TOKEN": ""},
         {"STAGED_ARCHIVE_URL": ""},
         {"STAGED_SHA256": "unverified"},
     ],
@@ -206,6 +220,26 @@ def test_production_rejects_missing_credentials_or_staging_evidence(trigger, ove
     result, calls = run(**(PRODUCTION | overrides))
     assert result.returncode != 0
     assert calls == []
+
+
+@pytest.mark.parametrize(
+    "approvals",
+    [
+        [],
+        [{"state": "rejected", "environments": [{"name": "production"}]}],
+        [{"state": "approved", "environments": [{"name": "staging"}]}],
+        {"message": "Approval history is unavailable"},
+    ],
+)
+def test_production_requires_a_recorded_github_approval_before_calling_gitlab(trigger, approvals):
+    run, _, response = trigger
+    (response.parent / "approvals.json").write_text(json.dumps(approvals))
+    result, calls = run(**PRODUCTION)
+
+    assert result.returncode != 0
+    assert "requires a recorded GitHub environment approval" in result.stderr
+    assert len(calls) == 1
+    assert calls[0][-1].endswith("/actions/runs/1234/approvals")
 
 
 @pytest.mark.parametrize(
@@ -272,6 +306,8 @@ def test_production_waits_for_staging_and_uses_its_outputs():
     assert production["needs"] == "distribute-staging"
     assert production["if"] == "github.ref == 'refs/heads/main'"
     assert production["environment"] == "production"
+    assert production["permissions"]["actions"] == "read"
+    assert production["runs-on"][0].startswith("codebuild-integration-tests-")
     for output in ("archive_url", "sha256"):
         assert (
             production["steps"][-1]["with"][output]
