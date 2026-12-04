@@ -16,6 +16,11 @@ ARCHIVE_URL = (
 )
 DIGEST = "a" * 64
 PIPELINE_URL = "https://cd.splunkdev.com/security-automation-response/soar-services/-/pipelines/123"
+PRODUCTION = {
+    "CONNECTOR_ENVIRONMENT": "production",
+    "STAGED_ARCHIVE_URL": ARCHIVE_URL,
+    "STAGED_SHA256": DIGEST,
+}
 
 
 @pytest.fixture
@@ -61,6 +66,9 @@ def trigger(tmp_path):
         '    if os.environ.get("TEST_POST_FAIL"):\n'
         "        sys.exit(22)\n"
         '    print(pathlib.Path(os.environ["TEST_RESPONSE"]).read_text())\n'
+        'elif args[-1].endswith("/pipelines/123/jobs?per_page=100"):\n'
+        '    jobs = pathlib.Path(os.environ["TEST_RESPONSE"]).with_name("jobs.json")\n'
+        "    print(jobs.read_text())\n"
         "else:\n"
         '    assert args[-1] == "https://cd.splunkdev.com/api/v4/projects/265010/pipelines/123"\n'
         '    if os.environ.get("TEST_GET_FAIL"):\n'
@@ -81,6 +89,7 @@ def trigger(tmp_path):
         "TEST_STATUSES": str(statuses),
         "TEST_CLOCK": str(clock),
         "GITHUB_STEP_SUMMARY": str(tmp_path / "summary.md"),
+        "GITHUB_OUTPUT": str(tmp_path / "output"),
         "RELEASE_REPOSITORY": "splunk-soar-connectors/example",
         "RELEASE_TAG": "1.2.3",
         "CONNECTOR_ENVIRONMENT": "playground",
@@ -106,7 +115,7 @@ def trigger(tmp_path):
 
 @pytest.mark.parametrize("target", ["playground", "staging"])
 def test_release_asset_triggers_protected_main_with_exact_inputs(trigger, target):
-    run, _, _ = trigger
+    run, _, response = trigger
     result, calls = run(CONNECTOR_ENVIRONMENT=target)
 
     assert result.returncode == 0, result.stderr
@@ -133,6 +142,75 @@ def test_release_asset_triggers_protected_main_with_exact_inputs(trigger, target
     assert "PRIVATE-TOKEN: test-gitlab-token" in poll
     assert "test-github-token" not in " ".join(poll)
     assert "test-gitlab-token" not in result.stdout + result.stderr
+    assert (response.parent / "output").read_text().splitlines() == [
+        f"archive_url={ARCHIVE_URL}",
+        f"sha256={DIGEST}",
+    ]
+
+
+@pytest.mark.parametrize("cell_status", [None, "manual", "running", "failed"])
+def test_production_hands_the_staged_archive_to_gitlab_without_waiting_for_cell_jobs(
+    trigger, cell_status
+):
+    run, _, response = trigger
+    jobs = []
+    if cell_status:
+        job_prefix = PIPELINE_URL.rsplit("/", 2)[0] + "/jobs"
+        jobs = [
+            {
+                "name": "publish production scs002-pdx10 connector",
+                "web_url": f"{job_prefix}/456",
+                "status": cell_status,
+            },
+            {
+                "name": "publish production scs003-iad10 connector",
+                "web_url": f"{job_prefix}/457",
+                "status": "manual",
+            },
+        ]
+    (response.parent / "jobs.json").write_text(json.dumps(jobs))
+    result, calls = run(**PRODUCTION)
+
+    assert (result.returncode == 0) == bool(cell_status), result.stderr
+    assert len(calls) == 2
+    create, list_jobs = calls
+    assert json.loads(create[create.index("--data-binary") + 1]) == {
+        "ref": "main",
+        "inputs": {
+            "pipeline": "publish-connector",
+            "connector-environment": "production",
+            "connector-archive-url": ARCHIVE_URL,
+            "connector-sha256": DIGEST,
+        },
+    }
+    assert list_jobs[-1].endswith("/pipelines/123/jobs?per_page=100")
+    assert all("PRIVATE-TOKEN: test-gitlab-token" in call for call in calls)
+    assert all("test-github-token" not in " ".join(call) for call in calls)
+    assert "test-gitlab-token" not in result.stdout + result.stderr
+    summary = (response.parent / "summary.md").read_text()
+    assert PIPELINE_URL in summary
+    assert "Result: success" not in summary
+    if cell_status:
+        assert "In GitLab, select Run for each cell you approve." in summary
+    else:
+        assert "Could not list production cell jobs" in result.stderr
+    for job in jobs:
+        assert f"[{job['name']}]({job['web_url']}) — {job['status']}" in summary
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"GITLAB_API_TOKEN": ""},
+        {"STAGED_ARCHIVE_URL": ""},
+        {"STAGED_SHA256": "unverified"},
+    ],
+)
+def test_production_rejects_missing_credentials_or_staging_evidence(trigger, overrides):
+    run, _, _ = trigger
+    result, calls = run(**(PRODUCTION | overrides))
+    assert result.returncode != 0
+    assert calls == []
 
 
 @pytest.mark.parametrize(
@@ -191,6 +269,20 @@ def test_staging_depends_on_successful_playground_after_publication(filename, pu
         action = job["steps"][-1]
         assert action["with"]["environment"] == environment
         assert not action.get("continue-on-error", False)
+
+
+def test_production_waits_for_staging_and_uses_its_outputs():
+    jobs = yaml.safe_load((ROOT / "workflows/publish-existing-release.yml").read_text())["jobs"]
+    production = jobs["distribute-production"]
+    assert production["needs"] == "distribute-staging"
+    assert production["if"] == "github.ref == 'refs/heads/main'"
+    assert "environment" not in production
+    assert production["runs-on"][0].startswith("codebuild-integration-tests-")
+    for output in ("archive_url", "sha256"):
+        assert (
+            production["steps"][-1]["with"][output]
+            == f"${{{{ needs.distribute-staging.outputs.{output} }}}}"
+        )
 
 
 def test_monitoring_waits_for_pipeline_success_without_recreating_it(trigger):

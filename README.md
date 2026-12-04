@@ -45,21 +45,28 @@ job so it reuses the original build artifact.
 
 ## Connector distribution pipelines
 
-After release assets are published, both the automatic and existing-version
-workflows start a soar-services pipeline on `main` for `playground`, wait for it
-to succeed, then start and monitor `staging`. A failed, canceled, blocked, or
-timed-out playground run prevents staging from starting.
-The trigger job runs on the existing CodeBuild runner
-and uses its `GITLAB_API_TOKEN` environment variable. It sends the public release
-archive URL, the SHA-256 digest reported by GitHub for that asset, and the target
-environment as pipeline inputs. No additional per-connector secret is required.
+After release assets are published, both the automatic release workflow and
+**Publish existing connector release** start a Playground pipeline on
+`soar-services` `main`. Staging starts after Playground succeeds.
 
-Each job prints pipeline statuses and adds a pipeline link and result to the
-GitHub job summary. It waits up to 25 minutes and succeeds only when GitLab
-reports pipeline success. Failed trigger requests fail the GitHub job and are
-not automatically retried; only status reads use bounded retries. After an
-uncertain network failure, check GitLab before retrying to avoid duplicate runs.
-The trigger job can be rerun without rebuilding or republishing release assets.
+The automatic release workflow ends distribution at Staging. **Publish
+existing connector release** automatically creates a Production pipeline after
+Staging succeeds, using the same archive URL and SHA-256. GitLab uses its
+deployment configuration to select active cells with connector publishing
+enabled. An authorized operator starts the protected canary job first. Once
+it succeeds, operators can approve the other protected cell jobs individually
+and run them in parallel.
+
+All three distribution jobs use the existing CodeBuild runner's
+`GITLAB_API_TOKEN`. Each GitHub job summary links the GitLab pipeline and shows
+its outcome. Playground and Staging wait up to 25 minutes for installation.
+The Production summary links the cell jobs and shows their status at handoff.
+Open GitLab for approvals and installation results.
+
+After an uncertain trigger or monitoring failure, inspect GitLab before retrying
+to avoid duplicate runs. If a Production cell job fails, retry that job in
+GitLab. If GitLab never received the trigger, rerun the failed GitHub job to
+reuse the existing release assets.
 
 ## Connector contract summaries
 
