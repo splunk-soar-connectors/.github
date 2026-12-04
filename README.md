@@ -53,8 +53,9 @@ The automatic release workflow ends distribution at Staging. **Publish
 existing connector release** automatically creates a Production pipeline after
 Staging succeeds, using the same archive URL and SHA-256. GitLab uses its
 deployment configuration to select active cells with connector publishing
-enabled. An authorized operator selects **Run** on each protected cell job
-they approve. The approved jobs can run independently in parallel.
+enabled. An authorized operator starts the protected canary job first. Once
+it succeeds, operators can approve the other protected cell jobs individually
+and run them in parallel.
 
 All three distribution jobs use the existing CodeBuild runner's
 `GITLAB_API_TOKEN`. Each GitHub job summary links the GitLab pipeline and shows
