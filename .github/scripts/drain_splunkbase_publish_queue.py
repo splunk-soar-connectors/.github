@@ -60,6 +60,8 @@ from utils.publish_queue import (
 VERIFICATION_POLL_INTERVAL_SECONDS = 10
 VERIFICATION_POLL_TIMEOUT_SECONDS = 5 * 60
 MAX_VERIFICATION_RECHECKS = 3
+GOOGLE_ALERT_CENTER_REPOSITORY = "splunk-soar-connectors/googlealertcenter"
+GOOGLE_ALERT_CENTER_APP_GUID = "ebdef3dd-f65d-4c50-898f-f26d60c36390"
 
 
 def write_output(name: str, value: str | int | bool) -> None:
@@ -542,6 +544,79 @@ def diagnose_item(args):
         return 1
 
 
+def accept_google_alert_center_agreement(args) -> int:
+    """Accept the reviewed agreement and resume a rejected draft submission."""
+    logging.basicConfig(level=logging.INFO)
+    if args.issue_number <= 0 or args.reviewed_agreement_id <= 0:
+        raise ValueError("Provide a positive queue issue number and reviewed agreement ID")
+
+    queue = queue_from_environment()
+    item = queue.get_item(args.issue_number, require_blocked=True)
+    if item.repository != GOOGLE_ALERT_CENTER_REPOSITORY or item.appid != GOOGLE_ALERT_CENTER_APP_GUID:
+        raise SplunkbaseValidationFailed("This action only accepts agreements for Google Alert Center")
+
+    state = dict(item.verification or {})
+    app_id = state.get("splunkbase_app_id")
+    if (
+        state.get("publication_flow") != FLOW
+        or not app_id
+        or not state.get("package_id")
+        or not state.get("release_id")
+        or state.get("publication_requested")
+    ):
+        raise SplunkbaseValidationFailed("The queue issue has no validated, unsubmitted draft")
+
+    # A saved submit marker alone can also mean the POST outcome was unknown.
+    reason = item.attempts[-1].get("failure_reason") if item.attempts else None
+    prefix = "Splunkbase POST returned HTTP 400: "
+    try:
+        details = json.loads(reason.removeprefix(prefix)) if reason and reason.startswith(prefix) else {}
+    except ValueError:
+        details = {}
+    if (
+        state.get("pending_operation") != "submit_draft"
+        or details != {"agreement_version": ["Signed agreement version is outdated."]}
+    ):
+        raise SplunkbaseValidationFailed(
+            "No definitive outdated-agreement rejection is recorded for this draft submit"
+        )
+
+    try:
+        client = DraftSplunkbase(
+            os.environ["SPLUNKBASE_USER"],
+            os.environ["SPLUNKBASE_PASSWORD"],
+            environment=os.getenv("SPLUNKBASE_ENVIRONMENT", "PROD"),
+        )
+        app = client.get_app(app_id)
+        if (
+            str(app.get("id")) != str(app_id)
+            or app.get("app_id") != GOOGLE_ALERT_CENTER_APP_GUID
+            or app.get("draft") is not True
+        ):
+            raise SplunkbaseValidationFailed(
+                "The saved Splunkbase ID does not identify the Google Alert Center draft"
+            )
+        client.accept_current_owner_agreement(app_id, args.reviewed_agreement_id)
+        state.update(pending_operation="", status="verifying")
+        queue.verify(
+            item,
+            state,
+            utc_now(),
+            "Developer Agreement accepted. Scheduled drain can resume draft submission.",
+        )
+        print(f"Queue issue #{item.issue_number} is ready for the scheduled drain.")
+        return 0
+    except (
+        SplunkbaseResponseError,
+        SplunkbasePermissionDenied,
+        SplunkbaseValidationFailed,
+        SplunkbaseAmbiguousUpload,
+        SplunkbaseRateLimited,
+    ) as exc:
+        report_draft_error(exc)
+        return 1
+
+
 def publish_draft_item(queue, item, args):
     publisher = load_publisher_module()
     state = dict(item.verification or {})
@@ -862,6 +937,11 @@ def parse_args():
     diagnose = subparsers.add_parser("diagnose")
     diagnose.add_argument("--issue-number", type=int, required=True)
     diagnose.set_defaults(func=diagnose_item)
+
+    accept = subparsers.add_parser("accept-google-alert-center-agreement")
+    accept.add_argument("--issue-number", type=int, required=True)
+    accept.add_argument("--reviewed-agreement-id", type=int, required=True)
+    accept.set_defaults(func=accept_google_alert_center_agreement)
 
     publish = subparsers.add_parser("publish")
     publish.add_argument("--issue-number", type=int, required=True)
