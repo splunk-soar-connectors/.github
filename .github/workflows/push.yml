@@ -200,21 +200,15 @@ jobs:
 
   semantic-release-preview:
     runs-on: ubuntu-latest
-    if: >-
-      github.repository != 'splunk-soar-connectors/.github'
-      && github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id
-      && github.event.pull_request.user.login != 'dependabot[bot]'
+    if: github.repository != 'splunk-soar-connectors/.github'
     permissions:
-      contents: write
-      issues: write
-      pull-requests: write
+      contents: read
     steps:
-      - name: Check out app repo
+      - name: Check out app PR merge commit
         uses: actions/checkout@v4
         with:
-          repository: ${{ github.event.pull_request.head.repo.full_name }}
-          ref: ${{ github.event.pull_request.head.sha }}
           fetch-depth: 0
+          path: app
           persist-credentials: false
 
       - name: Check out shared workflow files
@@ -228,7 +222,7 @@ jobs:
       - name: Set up NodeJS
         uses: actions/setup-node@v4
         with:
-          node-version: "24"
+          node-version: "lts/*"
 
       - name: Install semantic-release dependencies
         run: |
@@ -238,25 +232,39 @@ jobs:
             @semantic-release/git \
             conventional-changelog-conventionalcommits@9.3.1
 
-      - name: Prepare release configuration
+      - name: Fetch release notes refs
+        working-directory: app
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          cp dotgithub/.releaserc.json .releaserc.json
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
+            fetch origin '+refs/notes/*:refs/notes/*'
 
       - name: Run Semantic Release as a dry run
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          PR_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        working-directory: app
         run: |
-          unset GITHUB_ACTIONS GITHUB_REF GITHUB_EVENT_NAME
-          semantic-release --dry-run --no-ci --branches "$PR_HEAD_REF" --tag-format '${version}'
+          # Use the PR merge commit as main so the preview includes the base history.
+          git checkout -B main
+          preview_remote="$(mktemp -d "$RUNNER_TEMP/semantic-release.XXXXXX")/preview.git"
+          git clone --mirror . "$preview_remote"
 
-      - name: Comment release notes on the PR
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GH_REPO: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
+          # The local remote handles semantic-release's Git push check. The GitHub
+          # plugin would still check GitHub write access, so omit it from the preview.
+          rm -f .releaserc.json release_version.txt release_notes.txt
+          jq 'del(.plugins[] | select(. == "@semantic-release/github"))' \
+            ../dotgithub/.releaserc.json > .releaserc.json
+          unset GITHUB_ACTIONS GITHUB_REF GITHUB_EVENT_NAME
+
+          # Keep the connector URL in generated links while routing Git to the mirror.
+          app_repository="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY"
+          GIT_CONFIG_COUNT=1 \
+            GIT_CONFIG_KEY_0="url.$preview_remote.insteadOf" \
+            GIT_CONFIG_VALUE_0="$app_repository" \
+            semantic-release --dry-run --no-ci --repository-url "$app_repository" --tag-format '${version}'
+
+      - name: Show release preview in job summary
+        working-directory: app
         run: |
-          breadcrumb='<!-- semantic-release-breadcrumb -->'
           message='Merging this PR will not result in a release.'
 
           if [[ -s release_version.txt ]]; then
@@ -270,7 +278,42 @@ jobs:
             fi
           fi
 
-          printf -v comment_body '%s\n%s' "$breadcrumb" "$message"
+          printf '%s\n' "$message" | tee "$RUNNER_TEMP/release-preview.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save release preview for PR comment
+        if: >-
+          github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id
+          && github.event.pull_request.user.login != 'dependabot[bot]'
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-preview
+          path: ${{ runner.temp }}/release-preview.md
+          if-no-files-found: error
+
+  semantic-release-preview-comment:
+    if: >-
+      github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id
+      && github.event.pull_request.user.login != 'dependabot[bot]'
+    needs: semantic-release-preview
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+      pull-requests: write
+    steps:
+      - name: Download release preview
+        uses: actions/download-artifact@v4
+        with:
+          name: release-preview
+          path: ${{ runner.temp }}/release-preview
+
+      - name: Comment release notes on the PR
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          breadcrumb='<!-- semantic-release-breadcrumb -->'
+          printf -v comment_body '%s\n%s' "$breadcrumb" "$(<"$RUNNER_TEMP/release-preview/release-preview.md")"
           comment_id=$(gh api --paginate "repos/$GH_REPO/issues/$PR_NUMBER/comments?per_page=100" \
             --jq '.[] | select(.body | startswith("<!-- semantic-release-breadcrumb -->")) | .id' \
             | head -1)
