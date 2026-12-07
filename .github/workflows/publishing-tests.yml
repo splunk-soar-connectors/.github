@@ -12,6 +12,7 @@ on:
       - '.github/workflows/publish-existing-release.yml'
       - '.github/workflows/*splunkbase*.yml'
       - '.github/workflows/publishing-tests.yml'
+      - '.github/workflows/push.yml'
       - '.pre-commit-config.yaml'
       - '.ruff.toml'
   workflow_dispatch:

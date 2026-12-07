@@ -81,3 +81,10 @@ comment does not block a PR.
 
 The comparison job runs with a read-only token. A separate reporting job runs
 trusted code with permission to write the PR comment.
+
+## Connector release previews
+
+The **semantic-release-preview** job shows the predicted version and release
+notes in the GitHub Actions run summary for app PRs, including PRs from forks.
+PRs from branches in the connector repository also get a release preview comment,
+except Dependabot PRs.

@@ -1,5 +1,7 @@
 from pathlib import Path
 
+import yaml
+
 
 WORKFLOW = Path(__file__).parent / "workflows" / "publish.yml"
 PUSH_WORKFLOW = Path(__file__).parent / "workflows" / "push.yml"
@@ -20,6 +22,48 @@ def test_semantic_release_uses_compatible_conventional_commits_preset():
         workflow = workflow_path.read_text()
 
         assert "conventional-changelog-conventionalcommits@9.3.1" in workflow
+
+
+def test_release_preview_runs_for_forks_with_read_only_permissions():
+    jobs = yaml.safe_load(PUSH_WORKFLOW.read_text())["jobs"]
+    preview = jobs["semantic-release-preview"]
+
+    assert preview["if"] == "github.repository != 'splunk-soar-connectors/.github'"
+    assert preview["permissions"] == {"contents": "read"}
+
+    steps = {step["name"]: step for step in preview["steps"]}
+    checkout = steps["Check out app PR merge commit"]["with"]
+    assert "ref" not in checkout and "repository" not in checkout
+    assert checkout["fetch-depth"] == 0
+    assert checkout["persist-credentials"] is False
+
+    dry_run = steps["Run Semantic Release as a dry run"]
+    assert "env" not in dry_run
+    assert 'GIT_CONFIG_KEY_0="url.$preview_remote.insteadOf"' in dry_run["run"]
+    assert '--repository-url "$app_repository"' in dry_run["run"]
+    assert "$GITHUB_STEP_SUMMARY" in steps["Show release preview in job summary"]["run"]
+
+
+def test_release_preview_comment_is_restricted_to_same_repo_prs():
+    jobs = yaml.safe_load(PUSH_WORKFLOW.read_text())["jobs"]
+    preview = jobs["semantic-release-preview"]
+    comment = jobs["semantic-release-preview-comment"]
+    upload = preview["steps"][-1]
+    download, post = comment["steps"]
+
+    assert (
+        "github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id"
+        in comment["if"]
+    )
+    assert "github.event.pull_request.user.login != 'dependabot[bot]'" in comment["if"]
+    assert upload["if"] == comment["if"]
+    assert comment["needs"] == "semantic-release-preview"
+    assert comment["permissions"] == {"issues": "write", "pull-requests": "write"}
+    assert upload["uses"] == "actions/upload-artifact@v4"
+    assert download["uses"] == "actions/download-artifact@v4"
+    assert upload["with"]["name"] == download["with"]["name"]
+    assert "uses" not in post
+    assert ' -f body="$comment_body"' in post["run"]
 
 
 def test_sdk_pytest_allows_only_no_tests_collected():
