@@ -8,6 +8,23 @@ Please see the ```.github``` folder for the following docs.
  - [PR template](https://github.com/splunk-soar-connectors/.github/blob/main/.github/pull_request_template.md)
  - [Issue templates](https://github.com/splunk-soar-connectors/.github/tree/main/.github/ISSUE_TEMPLATE)
 
+## Connector agent instructions
+
+[`.github/AGENTS.md`](.github/AGENTS.md) is the shared guide. Each connector
+and the connector template carry a copy at the root of their own repository
+so tools can read it from a local clone.
+
+To distribute a revision, run this from a checkout of this repository at the
+desired commit, then submit the resulting connector diff as a docs-only PR.
+
+```sh
+python3 .github/scripts/sync_connector_agents.py ../connector-repo
+```
+
+For an update, add `--previous /path/to/previous-shared-AGENTS.md`. The script
+only replaces exact copies of that previous guide. Review any skipped local
+guides in their own repositories and preserve the connector-specific guidance.
+
 ## Connector release downloads
 
 For each new BaseConnector or SDK version, the shared publish workflow attaches
