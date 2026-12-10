@@ -40,13 +40,14 @@ runs:
         set -euo pipefail
         pipeline_api=https://cd.splunkdev.com/api/v4/projects/265010
         gitlab_token=${GITLAB_API_TOKEN:?GITLAB_API_TOKEN must be available on the CodeBuild runner}
+        connector_name=${RELEASE_REPOSITORY##*/}
         case "$CONNECTOR_ENVIRONMENT" in
           playground|staging)
             encoded_tag=$(jq -rn --arg tag "$RELEASE_TAG" '$tag | @uri')
             release=$(curl --fail --silent --show-error --connect-timeout 10 --max-time 60 \
               --header "Authorization: Bearer $GITHUB_TOKEN" \
               "https://api.github.com/repos/$RELEASE_REPOSITORY/releases/tags/$encoded_tag")
-            archive_name="${RELEASE_REPOSITORY##*/}.tgz"
+            archive_name="$connector_name.tgz"
             archive=$(jq -er --arg name "$archive_name" \
               '[.assets[] | select(.name == $name)] | select(length == 1) | .[0]' <<< "$release")
             archive_url=$(jq -er '.browser_download_url | select(startswith("https://github.com/") and (test("[[:space:]]") | not))' <<< "$archive")
@@ -55,7 +56,7 @@ runs:
           production)
             archive_url=${STAGED_ARCHIVE_URL:-}
             sha256=${STAGED_SHA256:-}
-            if [[ "$archive_url" != "https://github.com/$RELEASE_REPOSITORY/releases/download/"*"/${RELEASE_REPOSITORY##*/}.tgz" ||
+            if [[ "$archive_url" != "https://github.com/$RELEASE_REPOSITORY/releases/download/"*"/$connector_name.tgz" ||
                   "$archive_url" == *[[:space:]]* || ! "$sha256" =~ ^[0-9a-f]{64}$ ]]; then
               echo "Production requires the archive URL and digest verified in staging." >&2
               exit 1
@@ -63,8 +64,10 @@ runs:
             ;;
           *) echo "Unsupported connector environment" >&2; exit 1 ;;
         esac
-        payload=$(jq -n --arg url "$archive_url" --arg sha256 "$sha256" --arg environment "$CONNECTOR_ENVIRONMENT" \
-          '{ref: "main", inputs: ({"connector-archive-url": $url, "connector-sha256": $sha256, "connector-environment": $environment}
+        payload=$(jq -n --arg connector_name "$connector_name" --arg url "$archive_url" \
+          --arg sha256 "$sha256" --arg environment "$CONNECTOR_ENVIRONMENT" \
+          '{ref: "main", inputs: ({"connector-slug": ($connector_name | ascii_downcase),
+            "connector-archive-url": $url, "connector-sha256": $sha256, "connector-environment": $environment}
             + (if $environment == "production" then {"pipeline": "publish-connector"} else {} end))}')
         response=$(curl --fail --silent --show-error --connect-timeout 10 --max-time 60 \
           --request POST --header "PRIVATE-TOKEN: $gitlab_token" \

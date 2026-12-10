@@ -132,6 +132,7 @@ def test_release_asset_triggers_protected_main_with_exact_inputs(trigger, target
     assert json.loads(gitlab[gitlab.index("--data-binary") + 1]) == {
         "ref": "main",
         "inputs": {
+            "connector-slug": "example",
             "connector-archive-url": ARCHIVE_URL,
             "connector-sha256": DIGEST,
             "connector-environment": target,
@@ -178,6 +179,7 @@ def test_production_hands_the_staged_archive_to_gitlab_without_waiting_for_cell_
         "ref": "main",
         "inputs": {
             "pipeline": "publish-connector",
+            "connector-slug": "example",
             "connector-environment": "production",
             "connector-archive-url": ARCHIVE_URL,
             "connector-sha256": DIGEST,
