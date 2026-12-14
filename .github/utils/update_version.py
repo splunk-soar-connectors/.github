@@ -4,6 +4,7 @@ import os
 import json
 import argparse
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 import re
 from datetime import datetime, UTC
@@ -12,13 +13,27 @@ from datetime import datetime, UTC
 UNRELEASED_NOTES = Path("release_notes/unreleased.md")
 LEGACY_HEADER = "**Unreleased**"
 SECTION_HEADINGS = ("# Breaking Changes", "# Features", "# Bug Fixes")
-SECTION_PATTERN = re.compile(r"^(" + "|".join(SECTION_HEADINGS) + r")[ \t]*$", re.MULTILINE)
-HTML_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
+# Match a whole fenced block or backtick span before checking its text for comments or headings.
+MARKDOWN_TOKEN = re.compile(
+    r"""
+    ^[ ]{0,3}(?P<fence>(?P<fence_char>(?P<backtick>`)|~)(?P=fence_char){2,})
+    (?!(?P=fence_char))(?(backtick)[^`\n]*|[^\n]*)(?:\n|\Z)
+    (?: .*? ^[ ]{0,3}(?P=fence)(?P=fence_char)*[ \t]*(?=\n|\Z) | .*\Z )
+    | \\[\\`<]
+    | (?<!`)(?P<ticks>`+)(?!`)
+      (?:(?!\n[ \t]*(?:\n|\#|`{3,}|~{3,})).)*?(?<!`)(?P=ticks)(?!`)
+    | (?P<comment><!--.*?(?:-->|\Z))
+    | ^(?P<heading>"""
+    + "|".join(map(re.escape, SECTION_HEADINGS))
+    + r")[ \t]*$",
+    re.VERBOSE | re.MULTILINE | re.DOTALL,
+)
 SETEXT_HEADING = re.compile(
     r"^ {0,3}(?!(?:[-+*]|\d{1,9}[.)]|#{1,6})[ \t])\S[^\n]*\n {0,3}(?:=+|-+)[ \t]*$",
     re.MULTILINE,
 )
 EMPTY_MARKDOWN_LINE = re.compile(r"[-+*]|\d{1,9}[.)]|#{1,6}(?:[ \t].*)?")
+THEMATIC_BREAK = re.compile(r"(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}")
 
 
 def find_app_json_name(json_filenames: list[str]) -> str:
@@ -101,12 +116,27 @@ def update_app_version_in_readme(readme_path: Path, new_version: str) -> None:
             f.write(line)
 
 
+def release_note_sections(notes: str) -> Iterator[tuple[str, str]]:
+    """Yield each recognized heading with its content, starting with the preamble."""
+    heading, offset = "", 0
+    chunks = []
+    for token in MARKDOWN_TOKEN.finditer(notes):
+        next_heading = token.group("heading")
+        if next_heading is None and token.group("comment") is None:
+            continue
+        chunks.append(notes[offset : token.start()])
+        offset = token.end()
+        if next_heading is not None:
+            yield heading, "".join(chunks)
+            heading, chunks = next_heading, []
+    chunks.append(notes[offset:])
+    yield heading, "".join(chunks)
+
+
 def format_release_notes(notes: str, *, preview: bool = False) -> str:
-    # Remove comments before identifying headings so examples inside them cannot split sections.
-    visible_notes = HTML_COMMENT.sub("", notes)
-    preamble, *sections = SECTION_PATTERN.split(visible_notes)
+    (_, preamble), *sections = release_note_sections(notes)
     if not sections:
-        if visible_notes.strip() in {"", LEGACY_HEADER}:
+        if preamble.strip() in {"", LEGACY_HEADER}:
             return ""
         # Keep the legacy preview's spacing and the versioned file's original line filtering.
         if preview:
@@ -120,10 +150,11 @@ def format_release_notes(notes: str, *, preview: bool = False) -> str:
 
     preamble = "\n".join(line for line in preamble.splitlines() if line.strip() != LEGACY_HEADER)
     blocks = []
-    for heading, body in [("", preamble), *zip(sections[::2], sections[1::2])]:
-        entry_lines = SETEXT_HEADING.sub("", body).splitlines()
+    for heading, body in [("", preamble), *sections]:
+        entry_lines = (line.strip() for line in SETEXT_HEADING.sub("", body).splitlines())
         if any(
-            line.strip() and not EMPTY_MARKDOWN_LINE.fullmatch(line.strip()) for line in entry_lines
+            line and not EMPTY_MARKDOWN_LINE.fullmatch(line) and not THEMATIC_BREAK.fullmatch(line)
+            for line in entry_lines
         ):
             body = body.strip("\n")
             blocks.append(f"{heading}\n{body}" if heading else body)
@@ -131,7 +162,7 @@ def format_release_notes(notes: str, *, preview: bool = False) -> str:
 
 
 def reset_release_notes(notes: str) -> None:
-    structured = SECTION_PATTERN.search(HTML_COMMENT.sub("", notes))
+    structured = any(heading for heading, _ in release_note_sections(notes))
     header = "\n\n".join(SECTION_HEADINGS) if structured else LEGACY_HEADER
     UNRELEASED_NOTES.write_text(header + "\n", encoding="utf-8")
 

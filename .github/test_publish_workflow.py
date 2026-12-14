@@ -10,6 +10,7 @@ import yaml
 
 WORKFLOW = Path(__file__).parent / "workflows" / "publish.yml"
 PUSH_WORKFLOW = Path(__file__).parent / "workflows" / "push.yml"
+PUBLISHING_TESTS = Path(__file__).parent / "workflows" / "publishing-tests.yml"
 DRAIN_WORKFLOW = Path(__file__).parent / "workflows" / "drain-splunkbase-publish-queue.yml"
 WORKER_FAILURE_WORKFLOW = (
     Path(__file__).parent / "workflows" / "notify-splunkbase-publish-queue-worker.yml"
@@ -26,6 +27,16 @@ STRUCTURED_SKELETON = "# Breaking Changes\n\n# Features\n\n# Bug Fixes\n"
 COMMENT_ONLY_NOTES = "# Breaking Changes\n\n# Features\n<!--\n# Bug Fixes\n- Add an entry here.\n-->\n\n# Bug Fixes\n"
 ORDERED_PLACEHOLDERS = STRUCTURED_SKELETON + "\n1.\n2)\n"
 SETEXT_PLACEHOLDERS = STRUCTURED_SKELETON + "\nHeading only\n============\n\nAnother heading\n---\n"
+THEMATIC_BREAKS = STRUCTURED_SKELETON + "\n---\n* * *\n___\n"
+INLINE_CODE_NOTES = "# Bug Fixes\n- Handle `<!--` tokens in HTML.\n- Fixed retries."
+STRUCTURED_FENCED_NOTES = (
+    "# Features\n- Added a Markdown example.\n\n"
+    "~~~~markdown\n# Bug Fixes\n<!-- example\n~~~\n~~~~~\n\n"
+    "# Bug Fixes\n- Handle `` `<!--` `` tokens.\n- Fixed retries."
+)
+LEGACY_FENCED_NOTES = (
+    "**Unreleased**\n\n* Documented the generated Markdown.\n\n```markdown\n# Features\n```\n"
+)
 STRUCTURED_NOTES = (
     "# Breaking Changes\n\n- Removed an obsolete option.\n\n"
     "# Features\n\n<!--\n# Bug Fixes\n- Add entries here.\n-->\n-\n\n"
@@ -60,13 +71,28 @@ def connector_notes(tmp_path):
             "**Unreleased**\n",
         ),
         (STRUCTURED_NOTES, STRUCTURED_RELEASE, STRUCTURED_SKELETON),
+        (INLINE_CODE_NOTES, INLINE_CODE_NOTES, STRUCTURED_SKELETON),
+        (STRUCTURED_FENCED_NOTES, STRUCTURED_FENCED_NOTES, STRUCTURED_SKELETON),
+        (
+            LEGACY_FENCED_NOTES,
+            "* Documented the generated Markdown.\n```markdown\n# Features\n```",
+            "**Unreleased**\n",
+        ),
         (
             "# Bug Fixes\n\n1. Fixed retries.\n---\n",
             "# Bug Fixes\n1. Fixed retries.\n---",
             STRUCTURED_SKELETON,
         ),
     ],
-    ids=["legacy", "legacy-with-commented-heading", "structured", "structured-ordered-entry"],
+    ids=[
+        "legacy",
+        "legacy-with-commented-heading",
+        "structured",
+        "inline-code",
+        "structured-fence",
+        "fenced-example",
+        "structured-ordered-entry",
+    ],
 )
 def test_versioned_release_notes_and_both_reset_paths(connector_notes, notes, versioned, reset):
     app = connector_notes.parent.parent
@@ -94,8 +120,16 @@ def test_versioned_release_notes_and_both_reset_paths(connector_notes, notes, ve
         COMMENT_ONLY_NOTES,
         ORDERED_PLACEHOLDERS,
         SETEXT_PLACEHOLDERS,
+        THEMATIC_BREAKS,
     ],
-    ids=["legacy", "headings", "comment-only", "ordered-markers", "setext-headings"],
+    ids=[
+        "legacy",
+        "headings",
+        "comment-only",
+        "ordered-markers",
+        "setext-headings",
+        "thematic-breaks",
+    ],
 )
 def test_release_notes_require_visible_entries(connector_notes, notes):
     connector_notes.write_text(notes)
@@ -122,6 +156,10 @@ def test_release_notes_require_visible_entries(connector_notes, notes):
         (COMMENT_ONLY_NOTES, ""),
         (ORDERED_PLACEHOLDERS, ""),
         (SETEXT_PLACEHOLDERS, ""),
+        (THEMATIC_BREAKS, ""),
+        (INLINE_CODE_NOTES, INLINE_CODE_NOTES),
+        (STRUCTURED_FENCED_NOTES, STRUCTURED_FENCED_NOTES),
+        (LEGACY_FENCED_NOTES, LEGACY_FENCED_NOTES.removeprefix("**Unreleased**\n").rstrip("\n")),
         ("**Unreleased**\n\n", ""),
         (None, ""),
     ],
@@ -132,6 +170,10 @@ def test_release_notes_require_visible_entries(connector_notes, notes):
         "comment-only",
         "ordered-markers",
         "setext-headings",
+        "thematic-breaks",
+        "inline-code",
+        "structured-fence",
+        "fenced-example",
         "empty-legacy",
         "missing",
     ],
@@ -163,6 +205,19 @@ def test_preview_shows_only_populated_connector_notes(connector_notes, notes, pr
         expected += f"\n\n### Connector release changes\n\n{preview}"
     assert summary.read_text() == expected + "\n"
     assert (runner_temp / "release-preview.md").read_text() == summary.read_text()
+
+
+def test_publish_workflow_changes_run_release_notes_regressions():
+    workflow = yaml.load(PUBLISHING_TESTS.read_text(), Loader=yaml.BaseLoader)
+    paths = workflow["on"]["pull_request"]["paths"]
+    assert ".github/workflows/publish.yml" in paths
+    assert ".github/actions/notify-slack/**" in paths
+    steps = workflow["jobs"]["publishing-tests"]["steps"]
+    test_step = next(
+        step for step in steps if step.get("name") == "Check publishing and queue recovery"
+    )
+    assert ".github/test_publish_workflow.py" in test_step["run"]
+    assert ".github/actions/notify-slack/test_notify_slack.py" in test_step["run"]
 
 
 def test_semantic_release_uses_compatible_conventional_commits_preset():

@@ -41,7 +41,10 @@ SLACK_LIST_ITEM_PADDING_RIGHT = 3  # Number of spaces between a list bullet and 
 SLACK_INDENT_NUM_SPACES = 4
 SLACK_LIST_MAX_INDENTS = 5
 
-RELEASE_NOTE_PATTERN = re.compile(r"^\s*\*\s*(?P<note>.+)$")
+RELEASE_NOTE_PATTERN = re.compile(
+    r"^(?P<indent>[ \t]*)(?!(?:\*[ \t]*){3,}$|(?:-[ \t]*){3,}$)"
+    r"(?:\*[ \t]*|[-+][ \t]+)(?P<note>\S.*)$"
+)
 
 
 def _convert_release_notes_to_slack_list(release_notes):
@@ -60,7 +63,7 @@ def _convert_release_notes_to_slack_list(release_notes):
         if not note_match:
             logging.warning("Excluding release note in unexpected format: %s", note)
             continue
-        curr_depth = note.index("*")
+        curr_depth = note_match.end("indent")
         while True:
             if not parent_depths:
                 parent_depths.append(curr_depth)
