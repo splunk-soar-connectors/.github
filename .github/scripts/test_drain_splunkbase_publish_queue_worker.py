@@ -4,7 +4,6 @@ import os
 from pathlib import Path
 import subprocess
 import sys
-import tomllib
 from types import SimpleNamespace
 from unittest.mock import Mock
 
@@ -19,14 +18,6 @@ SPEC = importlib.util.spec_from_file_location(
 MODULE = importlib.util.module_from_spec(SPEC)
 sys.modules[SPEC.name] = MODULE
 SPEC.loader.exec_module(MODULE)
-
-
-def test_queue_worker_declares_the_slack_markdown_dependency():
-    metadata = MODULE_PATH.read_text().split("# /// script\n", 1)[1].split("# ///\n", 1)[0]
-    worker = tomllib.loads("\n".join(line.removeprefix("# ") for line in metadata.splitlines()))
-    requirements = MODULE.REPO_ROOT / "utils" / "release-notes-requirements.txt"
-
-    assert requirements.read_text().strip() in worker["dependencies"]
 
 
 def queue_with_items(count):

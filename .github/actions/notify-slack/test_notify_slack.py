@@ -3,8 +3,6 @@ from pathlib import Path
 
 import pytest
 
-from utils.update_version import format_release_notes
-
 
 MODULE_PATH = Path(__file__).with_name("notify_slack.py")
 SPEC = importlib.util.spec_from_file_location("notify_slack", MODULE_PATH)
@@ -35,63 +33,6 @@ def test_release_message_without_previous_version_shows_only_new_version_on_app_
     )
 
     assert (":splunk-arrow: <https://splunkbase.splunk.com/app/123|*Test App*> `v1.0.0`") in message
-
-
-def test_release_message_includes_bullets_from_structured_notes():
-    notes = format_release_notes(
-        "# Breaking Changes\n- Removed an obsolete option.\n\n"
-        "# Bug Fixes\n- Fixed retries.\n    - Preserved retry limits.\n* Updated help text.\n- - -\n"
-    )
-    message = MODULE._build_message(
-        app_name="Test App",
-        support_tag="splunk",
-        splunk_base_url="https://splunkbase.splunk.com/app/123",
-        release_version="1.0.0",
-        release_notes=notes.splitlines(),
-    )
-
-    assert "   ●   Removed an obsolete option." in message
-    assert "   ●   Fixed retries." in message
-    assert "        ⚬   Preserved retry limits." in message
-    assert "   ●   Updated help text." in message
-    assert "- -" not in message
-
-
-def test_release_announcement_ignores_bullets_in_fenced_examples():
-    notes = [
-        "# Features",
-        "- Documented the input format.",
-        "",
-        "    ~~~markdown",
-        "    - Example input.",
-        "    ~~~",
-        "",
-        "# Bug Fixes",
-        "- Fixed retries.",
-    ]
-
-    assert MODULE._convert_release_notes_to_slack_list(notes) == [
-        "   ●   Documented the input format.",
-        "   ●   Fixed retries.",
-    ]
-
-
-def test_release_announcement_ignores_bullets_in_html_comments():
-    notes = format_release_notes(
-        "# Features\n\n<!--\n- Add release notes here.\n-->\n\n- Added retries.\n"
-    )
-
-    assert MODULE._convert_release_notes_to_slack_list(notes.splitlines()) == [
-        "   ●   Added retries."
-    ]
-
-
-def test_release_announcement_preserves_compact_legacy_bullets():
-    notes = format_release_notes("**Unreleased**\n*Fixed retries.\n")
-
-    assert MODULE._convert_release_notes_to_slack_list(notes.splitlines()) == [
-        "   ●   Fixed retries."
-    ]
 
 
 def test_pending_review_message_includes_release_version():

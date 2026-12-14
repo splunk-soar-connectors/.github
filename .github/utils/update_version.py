@@ -1,5 +1,7 @@
 # This script updates the app json with the new version provided by semantic release, and creates release notes for that release
 # Explored but currently not using: auto-generating release notes with ${nextRelease.notes} from semantic release
+from __future__ import annotations
+
 import os
 import json
 import argparse
@@ -9,15 +11,15 @@ from pathlib import Path
 import re
 from datetime import datetime, UTC
 from textwrap import dedent
+from typing import TYPE_CHECKING
 
-from markdown_it import MarkdownIt
-from markdown_it.token import Token
+if TYPE_CHECKING:
+    from markdown_it.token import Token
 
 
 UNRELEASED_NOTES = Path("release_notes/unreleased.md")
 LEGACY_HEADER = "**Unreleased**"
 SECTION_HEADINGS = ("# Breaking Changes", "# Features", "# Bug Fixes")
-MARKDOWN = MarkdownIt("commonmark")
 HTML_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
 HTML_TAG = re.compile(r"<[^>]+>")
 
@@ -119,6 +121,33 @@ def starts_with_legacy_header(lines: list[str]) -> bool:
     return first_line.casefold() == LEGACY_HEADER.casefold()
 
 
+def parse_structured_notes(
+    notes: str, lines: list[str], env: dict
+) -> tuple[list[int], list[Token]]:
+    candidates = {line.rstrip() for line in lines} & set(SECTION_HEADINGS)
+    legacy_header = starts_with_legacy_header(lines)
+    if not candidates or (legacy_header and candidates != set(SECTION_HEADINGS)):
+        return [], []
+
+    # Older pinned workflows copy this file from the default branch and install only tomlkit.
+    try:
+        from markdown_it import MarkdownIt
+    except ModuleNotFoundError as error:
+        if error.name != "markdown_it":
+            raise
+        if legacy_header:
+            return [], []
+        raise SystemExit(
+            "Structured release notes require markdown-it-py. Use the updated publish workflow."
+        ) from error
+
+    tokens = MarkdownIt("commonmark").parse(notes, env)
+    headings = section_headings(lines, tokens)
+    if legacy_header and {lines[index].rstrip() for index in headings} != set(SECTION_HEADINGS):
+        return [], []
+    return headings, tokens
+
+
 def entry_lines(tokens: list[Token]) -> Iterator[int]:
     for index, token in enumerate(tokens):
         if not token.map:
@@ -140,11 +169,10 @@ def entry_lines(tokens: list[Token]) -> Iterator[int]:
 
 def format_release_notes(notes: str, *, preview: bool = False) -> str:
     # Keep source Markdown intact and use parsed tokens to detect headings and visible entries.
-    notes = notes.replace("\r\n", "\n").replace("\r", "\n")
+    notes = notes.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
     lines = notes.split("\n")
     env = {"references": {}}
-    tokens = [] if starts_with_legacy_header(lines) else MARKDOWN.parse(notes, env)
-    headings = section_headings(lines, tokens)
+    headings, tokens = parse_structured_notes(notes, lines, env)
     if not headings:
         # Legacy notes accept freeform lines, including asterisk bullets without a space.
         body = "\n".join(
@@ -152,7 +180,15 @@ def format_release_notes(notes: str, *, preview: bool = False) -> str:
             for line in notes.splitlines()
             if line.strip().casefold() != LEGACY_HEADER.casefold() and (preview or line.strip())
         ).rstrip("\n")
-        return body if body.strip() else ""
+        visible = HTML_COMMENT.sub("", body)
+        return (
+            body
+            if any(
+                line.strip() and line.rstrip() not in SECTION_HEADINGS
+                for line in visible.splitlines()
+            )
+            else ""
+        )
 
     entries = [
         line
@@ -185,10 +221,9 @@ def format_release_notes(notes: str, *, preview: bool = False) -> str:
 
 
 def reset_release_notes(notes: str) -> None:
+    notes = notes.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
     lines = notes.split("\n")
-    structured = not starts_with_legacy_header(lines) and section_headings(
-        lines, MARKDOWN.parse(notes)
-    )
+    structured, _ = parse_structured_notes(notes, lines, {})
     header = "\n\n".join(SECTION_HEADINGS) if structured else LEGACY_HEADER
     UNRELEASED_NOTES.write_text(header + "\n", encoding="utf-8")
 

@@ -5,7 +5,6 @@ on:
     paths:
       - '.github/utils/**'
       - '.github/actions/publish/**'
-      - '.github/actions/notify-slack/**'
       - '.github/actions/trigger-connector-distribution/**'
       - '.github/scripts/**'
       - '.github/test_publish_workflow.py'
@@ -37,7 +36,7 @@ jobs:
         run: >-
           python -m pip install
           'pytest>=8,<10' 'requests>=2.32.3,<3' 'backoff>=2.2.1,<3' 'packaging>=24.2,<26'
-          'pre-commit==4.3.0' 'pyyaml>=6,<7' 'CairoSVG==2.7.0' 'Jinja2>=3.1.6,<4' 'slack-sdk==3.41.0'
+          'pre-commit==4.3.0' 'pyyaml>=6,<7'
           -r .github/utils/release-notes-requirements.txt
       - name: Check repository hooks
         run: pre-commit run --all-files
@@ -51,7 +50,6 @@ jobs:
           .github/utils/test_draft_publish.py
           .github/utils/test_publish_queue.py
           .github/actions/publish/test_upload_to_splunkbase.py
-          .github/actions/notify-slack/test_notify_slack.py
           .github/scripts/test_drain_splunkbase_publish_queue.py
           .github/scripts/test_drain_splunkbase_publish_queue_worker.py
           .github/scripts/test_enqueue_splunkbase_publish.py

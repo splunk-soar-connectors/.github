@@ -20,7 +20,6 @@ if os.path.exists("/opt/homebrew/lib"):
 import cairosvg
 import requests
 from jinja2 import Environment, FileSystemLoader
-from markdown_it import MarkdownIt
 from slack_sdk import WebClient
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
@@ -42,10 +41,7 @@ SLACK_LIST_ITEM_PADDING_RIGHT = 3  # Number of spaces between a list bullet and 
 SLACK_INDENT_NUM_SPACES = 4
 SLACK_LIST_MAX_INDENTS = 5
 
-RELEASE_NOTE_PATTERN = re.compile(
-    r"^(?P<indent>[ \t]*)(?!(?:\*[ \t]*){3,}$|(?:-[ \t]*){3,}$)"
-    r"(?:\*[ \t]*|[-+][ \t]+)(?P<note>\S.*)$"
-)
+RELEASE_NOTE_PATTERN = re.compile(r"^\s*\*\s*(?P<note>.+)$")
 
 
 def _convert_release_notes_to_slack_list(release_notes):
@@ -56,21 +52,15 @@ def _convert_release_notes_to_slack_list(release_notes):
     if not release_notes:
         return []
 
-    ignored_lines = {
-        line
-        for token in MarkdownIt("commonmark").parse("\n".join(release_notes))
-        if token.type in {"fence", "code_block", "html_block"} and token.map
-        for line in range(*token.map)
-    }
     converted_notes, parent_depths = [], [0]
-    for index, note in enumerate(release_notes):
-        if not note or index in ignored_lines:
+    for note in release_notes:
+        if not note:
             continue
         note_match = RELEASE_NOTE_PATTERN.match(note)
         if not note_match:
             logging.warning("Excluding release note in unexpected format: %s", note)
             continue
-        curr_depth = note_match.end("indent")
+        curr_depth = note.index("*")
         while True:
             if not parent_depths:
                 parent_depths.append(curr_depth)

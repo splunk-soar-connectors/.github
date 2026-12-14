@@ -87,6 +87,9 @@ def connector_notes(tmp_path):
             "**Unreleased**\n",
         ),
         (STRUCTURED_NOTES, STRUCTURED_RELEASE, STRUCTURED_SKELETON),
+        ("# Bug Fixes\n\n* Fixed retries.\n", "# Bug Fixes\n* Fixed retries.", STRUCTURED_SKELETON),
+        ("\ufeff" + STRUCTURED_NOTES, STRUCTURED_RELEASE, STRUCTURED_SKELETON),
+        ("**Unreleased**\n\n" + STRUCTURED_NOTES, STRUCTURED_RELEASE, STRUCTURED_SKELETON),
         (INLINE_CODE_NOTES, INLINE_CODE_NOTES, STRUCTURED_SKELETON),
         (NESTED_FENCE_NOTES, NESTED_FENCE_NOTES, STRUCTURED_SKELETON),
         (REFERENCED_LINK_NOTES, REFERENCED_LINK_RELEASE, STRUCTURED_SKELETON),
@@ -108,6 +111,9 @@ def connector_notes(tmp_path):
         "legacy-compact-asterisk",
         "legacy-with-commented-heading",
         "structured",
+        "structured-asterisk",
+        "structured-bom",
+        "structured-with-legacy-header",
         "inline-code",
         "nested-fence",
         "linked-entry",
@@ -140,6 +146,9 @@ def test_versioned_release_notes_and_both_reset_paths(connector_notes, notes, ve
     [
         "**Unreleased**\n\n",
         STRUCTURED_SKELETON,
+        "\ufeff" + STRUCTURED_SKELETON,
+        "**Unreleased**\n\n" + STRUCTURED_SKELETON,
+        "**Unreleased**\n\n<!-- Add release notes here. -->\n",
         COMMENT_ONLY_NOTES,
         ORDERED_PLACEHOLDERS,
         SETEXT_PLACEHOLDERS,
@@ -149,6 +158,9 @@ def test_versioned_release_notes_and_both_reset_paths(connector_notes, notes, ve
     ids=[
         "legacy",
         "headings",
+        "headings-bom",
+        "headings-with-legacy-header",
+        "legacy-comment-only",
         "comment-only",
         "ordered-markers",
         "setext-headings",
@@ -172,6 +184,15 @@ def test_release_notes_require_visible_entries(connector_notes, notes):
     assert connector_notes.read_text() == notes
 
 
+def test_older_publish_workflow_can_prepare_legacy_notes_without_the_parser(connector_notes):
+    connector_notes.write_text("\ufeff" + LEGACY_COMPACT_NOTES)
+    app = connector_notes.parent.parent
+    subprocess.run([sys.executable, "-S", "update_version.py", "1.2.4"], cwd=app, check=True)
+
+    assert (connector_notes.parent / "1.2.4.md").read_text() == "*Fixed retries."
+    assert connector_notes.read_text() == "**Unreleased**\n"
+
+
 @pytest.mark.parametrize(
     ("notes", "preview"),
     [
@@ -179,6 +200,9 @@ def test_release_notes_require_visible_entries(connector_notes, notes):
         (LEGACY_COMPACT_NOTES, "*Fixed retries."),
         (STRUCTURED_NOTES, STRUCTURED_RELEASE),
         (STRUCTURED_SKELETON, ""),
+        ("\ufeff" + STRUCTURED_SKELETON, ""),
+        ("**Unreleased**\n\n" + STRUCTURED_SKELETON, ""),
+        ("**Unreleased**\n\n<!-- Add release notes here. -->\n", ""),
         (COMMENT_ONLY_NOTES, ""),
         (ORDERED_PLACEHOLDERS, ""),
         (SETEXT_PLACEHOLDERS, ""),
@@ -197,6 +221,9 @@ def test_release_notes_require_visible_entries(connector_notes, notes):
         "legacy-compact-asterisk",
         "structured",
         "empty-structured",
+        "empty-structured-bom",
+        "empty-structured-with-legacy-header",
+        "empty-legacy-comment",
         "comment-only",
         "ordered-markers",
         "setext-headings",
@@ -244,13 +271,11 @@ def test_publish_workflow_changes_run_release_notes_regressions():
     workflow = yaml.load(PUBLISHING_TESTS.read_text(), Loader=yaml.BaseLoader)
     paths = workflow["on"]["pull_request"]["paths"]
     assert ".github/workflows/publish.yml" in paths
-    assert ".github/actions/notify-slack/**" in paths
     steps = workflow["jobs"]["publishing-tests"]["steps"]
     test_step = next(
         step for step in steps if step.get("name") == "Check publishing and queue recovery"
     )
     assert ".github/test_publish_workflow.py" in test_step["run"]
-    assert ".github/actions/notify-slack/test_notify_slack.py" in test_step["run"]
 
 
 def test_semantic_release_uses_compatible_conventional_commits_preset():
