@@ -89,6 +89,10 @@ def test_github_outputs_include_previous_release_version(tmp_path, monkeypatch):
         ("**Unreleased**\n\n* Fixed upload handling.\n", "\n* Fixed upload handling."),
         ("**Unreleased:**\n\n* Fixed upload handling.\n", "\n* Fixed upload handling."),
         (
+            "**Unreleased** <!-- next release -->\n\n* Fixed upload handling.\n",
+            "\n* Fixed upload handling.",
+        ),
+        (
             "<!--\nExisting notes\n-->\n\n# **Unreleased**\n\n* Fixed upload handling.\n",
             "<!--\nExisting notes\n-->\n\n\n* Fixed upload handling.",
         ),
@@ -102,6 +106,7 @@ def test_github_outputs_include_previous_release_version(tmp_path, monkeypatch):
     ids=[
         "legacy-header",
         "legacy-header-with-colon",
+        "legacy-header-with-inline-comment",
         "legacy-heading-after-comment",
         "structured-unreleased-mention",
     ],

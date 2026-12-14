@@ -118,7 +118,12 @@ def section_headings(lines: list[str], tokens: list[Token]) -> list[int]:
 
 
 def is_legacy_header(line: str) -> bool:
-    return LEGACY_HEADER_PATTERN.fullmatch(line.strip()) is not None
+    heading, comment_start, comment = line.partition("<!--")
+    if comment_start:
+        _, comment_end, trailing = comment.partition("-->")
+        if not comment_end or trailing.strip():
+            return False
+    return LEGACY_HEADER_PATTERN.fullmatch(heading.strip()) is not None
 
 
 def find_legacy_header(notes: str) -> int | None:
@@ -212,7 +217,7 @@ def format_release_notes(notes: str, *, preview: bool = False) -> str:
         )
 
     entries = [line for line in entry_lines(tokens) if not is_legacy_header(lines[line])]
-    if not entries:
+    if not any(line > headings[0] for line in entries):
         return ""
 
     blocks = []

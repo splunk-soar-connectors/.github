@@ -25,6 +25,7 @@ UPDATE_VERSION = Path(__file__).parent / "utils" / "update_version.py"
 LEGACY_NOTES = "**Unreleased**\n\n* Fixed retries.\n\n* Updated help text.\n"
 LEGACY_COMPACT_NOTES = "**Unreleased**\n*Fixed retries.\n"
 STRUCTURED_SKELETON = "# Breaking Changes\n\n# Features\n\n# Bug Fixes\n"
+PREAMBLE_ONLY_NOTES = "Add release notes in the appropriate section.\n\n" + STRUCTURED_SKELETON
 COMMENT_ONLY_NOTES = "# Breaking Changes\n\n# Features\n<!--\n# Bug Fixes\n- Add an entry here.\n-->\n\n# Bug Fixes\n"
 ORDERED_PLACEHOLDERS = STRUCTURED_SKELETON + "\n1.\n2)\n"
 SETEXT_PLACEHOLDERS = STRUCTURED_SKELETON + "\nHeading only\n============\n\nAnother heading\n---\n"
@@ -84,6 +85,7 @@ def connector_notes(tmp_path):
     [
         (LEGACY_NOTES, "* Fixed retries.\n* Updated help text.", "**Unreleased**\n"),
         (LEGACY_COMPACT_NOTES, "*Fixed retries.", "**Unreleased**\n"),
+        ("**Unreleased**\n\n## Bug Fixes\n", "## Bug Fixes", "**Unreleased**\n"),
         (
             "**Unreleased**\n<!--\n# Features\n-->\n* Updated help text.\n",
             "<!--\n# Features\n-->\n* Updated help text.",
@@ -112,6 +114,7 @@ def connector_notes(tmp_path):
     ids=[
         "legacy",
         "legacy-compact-asterisk",
+        "legacy-subsection",
         "legacy-with-commented-heading",
         "structured",
         "structured-asterisk",
@@ -151,6 +154,7 @@ def test_versioned_release_notes_and_both_reset_paths(connector_notes, notes, ve
         "**Unreleased:**\n",
         "# **Unreleased**\n",
         STRUCTURED_SKELETON,
+        PREAMBLE_ONLY_NOTES,
         "\ufeff" + STRUCTURED_SKELETON,
         "**Unreleased**\n\n" + STRUCTURED_SKELETON,
         "**Unreleased**\n\n<!-- Add release notes here. -->\n",
@@ -165,6 +169,7 @@ def test_versioned_release_notes_and_both_reset_paths(connector_notes, notes, ve
         "legacy-header-with-colon",
         "legacy-markdown-heading",
         "headings",
+        "headings-with-preamble-only",
         "headings-bom",
         "headings-with-legacy-header",
         "legacy-comment-only",
@@ -220,6 +225,7 @@ def test_older_publish_workflow_can_prepare_legacy_notes_without_the_parser(
         (LEGACY_COMPACT_NOTES, "*Fixed retries."),
         (STRUCTURED_NOTES, STRUCTURED_RELEASE),
         (STRUCTURED_SKELETON, ""),
+        (PREAMBLE_ONLY_NOTES, ""),
         ("\ufeff" + STRUCTURED_SKELETON, ""),
         ("**Unreleased**\n\n" + STRUCTURED_SKELETON, ""),
         ("**Unreleased**\n\n<!-- Add release notes here. -->\n", ""),
@@ -247,6 +253,7 @@ def test_older_publish_workflow_can_prepare_legacy_notes_without_the_parser(
         "legacy-compact-asterisk",
         "structured",
         "empty-structured",
+        "headings-with-preamble-only",
         "empty-structured-bom",
         "empty-structured-with-legacy-header",
         "empty-legacy-comment",
