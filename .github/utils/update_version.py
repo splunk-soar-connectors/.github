@@ -9,31 +9,16 @@ from pathlib import Path
 import re
 from datetime import datetime, UTC
 
+from markdown_it import MarkdownIt
+from markdown_it.token import Token
+
 
 UNRELEASED_NOTES = Path("release_notes/unreleased.md")
 LEGACY_HEADER = "**Unreleased**"
 SECTION_HEADINGS = ("# Breaking Changes", "# Features", "# Bug Fixes")
-# Match a whole fenced block or backtick span before checking its text for comments or headings.
-MARKDOWN_TOKEN = re.compile(
-    r"""
-    ^[ ]{0,3}(?P<fence>(?P<fence_char>(?P<backtick>`)|~)(?P=fence_char){2,})
-    (?!(?P=fence_char))(?(backtick)[^`\n]*|[^\n]*)(?:\n|\Z)
-    (?: .*? ^[ ]{0,3}(?P=fence)(?P=fence_char)*[ \t]*(?=\n|\Z) | .*\Z )
-    | \\[\\`<]
-    | (?<!`)(?P<ticks>`+)(?!`)
-      (?:(?!\n[ \t]*(?:\n|\#|`{3,}|~{3,})).)*?(?<!`)(?P=ticks)(?!`)
-    | (?P<comment><!--.*?(?:-->|\Z))
-    | ^(?P<heading>"""
-    + "|".join(map(re.escape, SECTION_HEADINGS))
-    + r")[ \t]*$",
-    re.VERBOSE | re.MULTILINE | re.DOTALL,
-)
-SETEXT_HEADING = re.compile(
-    r"^ {0,3}(?!(?:[-+*]|\d{1,9}[.)]|#{1,6})[ \t])\S[^\n]*\n {0,3}(?:=+|-+)[ \t]*$",
-    re.MULTILINE,
-)
-EMPTY_MARKDOWN_LINE = re.compile(r"[-+*]|\d{1,9}[.)]|#{1,6}(?:[ \t].*)?")
-THEMATIC_BREAK = re.compile(r"(?:-[ \t]*){3,}|(?:\*[ \t]*){3,}|(?:_[ \t]*){3,}")
+MARKDOWN = MarkdownIt("commonmark")
+HTML_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
+HTML_TAG = re.compile(r"<[^>]+>")
 
 
 def find_app_json_name(json_filenames: list[str]) -> str:
@@ -116,53 +101,83 @@ def update_app_version_in_readme(readme_path: Path, new_version: str) -> None:
             f.write(line)
 
 
-def release_note_sections(notes: str) -> Iterator[tuple[str, str]]:
-    """Yield each recognized heading with its content, starting with the preamble."""
-    heading, offset = "", 0
-    chunks = []
-    for token in MARKDOWN_TOKEN.finditer(notes):
-        next_heading = token.group("heading")
-        if next_heading is None and token.group("comment") is None:
+def section_headings(lines: list[str], tokens: list[Token]) -> list[int]:
+    return [
+        token.map[0]
+        for token in tokens
+        if token.type == "heading_open"
+        and token.level == 0
+        and token.markup == "#"
+        and token.map
+        and lines[token.map[0]].rstrip() in SECTION_HEADINGS
+    ]
+
+
+def entry_lines(tokens: list[Token]) -> Iterator[int]:
+    for index, token in enumerate(tokens):
+        if not token.map:
             continue
-        chunks.append(notes[offset : token.start()])
-        offset = token.end()
-        if next_heading is not None:
-            yield heading, "".join(chunks)
-            heading, chunks = next_heading, []
-    chunks.append(notes[offset:])
-    yield heading, "".join(chunks)
+        if token.type == "inline" and tokens[index - 1].type == "paragraph_open":
+            if any(
+                child.type == "image"
+                or (child.type in {"text", "code_inline"} and child.content.strip())
+                for child in token.children or []
+            ):
+                yield token.map[0]
+        elif token.type in {"fence", "code_block"} and token.content.strip():
+            yield token.map[0]
+        elif token.type == "html_block":
+            visible_text = HTML_TAG.sub("", HTML_COMMENT.sub("", token.content))
+            if visible_text.strip():
+                yield token.map[0]
 
 
 def format_release_notes(notes: str, *, preview: bool = False) -> str:
-    (_, preamble), *sections = release_note_sections(notes)
-    if not sections:
-        if preamble.strip() in {"", LEGACY_HEADER}:
-            return ""
-        # Keep the legacy preview's spacing and the versioned file's original line filtering.
-        if preview:
-            body = "\n".join(line for line in notes.splitlines() if line != LEGACY_HEADER)
-            return body if body.strip() else ""
+    # Keep source Markdown intact and use parsed tokens to detect headings and visible entries.
+    notes = notes.replace("\r\n", "\n").replace("\r", "\n")
+    lines = notes.split("\n")
+    env = {"references": {}}
+    tokens = MARKDOWN.parse(notes, env)
+    headings = section_headings(lines, tokens)
+    entries = [
+        line
+        for line in entry_lines(tokens)
+        if lines[line].strip().casefold() != LEGACY_HEADER.casefold()
+    ]
+    if not entries:
+        return ""
+    if not headings:
+        # Preserve the legacy preview's spacing and versioned files' blank-line filtering.
         return "\n".join(
             line
             for line in notes.splitlines()
-            if line.strip() and not ("unreleased" in line.lower() and "**" in line)
-        )
+            if line.strip().casefold() != LEGACY_HEADER.casefold() and (preview or line.strip())
+        ).rstrip("\n")
 
-    preamble = "\n".join(line for line in preamble.splitlines() if line.strip() != LEGACY_HEADER)
     blocks = []
-    for heading, body in [("", preamble), *sections]:
-        entry_lines = (line.strip() for line in SETEXT_HEADING.sub("", body).splitlines())
-        if any(
-            line and not EMPTY_MARKDOWN_LINE.fullmatch(line) and not THEMATIC_BREAK.fullmatch(line)
-            for line in entry_lines
-        ):
-            body = body.strip("\n")
-            blocks.append(f"{heading}\n{body}" if heading else body)
-    return "\n\n".join(blocks)
+    kept_ranges = []
+    for start, end in zip([0, *headings], [*headings, len(lines)], strict=True):
+        if any(start <= line < end for line in entries):
+            if start in headings:
+                body = "\n".join(lines[start + 1 : end]).strip("\n")
+                blocks.append(f"{lines[start].rstrip()}\n{body}")
+            else:
+                preamble = (line for line in lines[start:end] if line.strip() != LEGACY_HEADER)
+                blocks.append("\n".join(preamble).strip("\n"))
+            kept_ranges.append((start, end))
+
+    # A populated section can link to a definition under a heading omitted from the output.
+    definitions = []
+    for reference in env["references"].values():
+        start, end = reference["map"]
+        if not any(first <= start < last for first, last in kept_ranges):
+            definitions.append("\n".join(lines[start:end]))
+
+    return "\n\n".join([*definitions, *blocks])
 
 
 def reset_release_notes(notes: str) -> None:
-    structured = any(heading for heading, _ in release_note_sections(notes))
+    structured = section_headings(notes.split("\n"), MARKDOWN.parse(notes))
     header = "\n\n".join(SECTION_HEADINGS) if structured else LEGACY_HEADER
     UNRELEASED_NOTES.write_text(header + "\n", encoding="utf-8")
 

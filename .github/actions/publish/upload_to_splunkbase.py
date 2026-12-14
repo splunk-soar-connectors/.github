@@ -86,6 +86,16 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def _without_unreleased_header(notes: str) -> str:
+    lines = notes.splitlines()
+    for index, line in enumerate(lines):
+        if line.strip():
+            if line.strip().casefold() == "**unreleased**":
+                del lines[index]
+            break
+    return "\n".join(lines)
+
+
 def get_release_notes(version: str, workspace_path: Path | None = None) -> str | None:
     # Use GITHUB_WORKSPACE if provided, otherwise fallback to cwd
     search_root = workspace_path or Path.cwd()
@@ -105,12 +115,7 @@ def get_release_notes(version: str, workspace_path: Path | None = None) -> str |
         return None
 
     with open(release_notes_file) as f:
-        full_release_notes = f.read()
-        release_notes = []
-        for line in full_release_notes.splitlines():
-            if not ("unreleased" in line.lower() and "**" in line):
-                release_notes.append(line)
-        return "\n".join(release_notes)
+        return _without_unreleased_header(f.read())
 
 
 def get_release_notes_from_tarball(tarball: str | Path, version: str) -> str | None:
@@ -128,12 +133,7 @@ def get_release_notes_from_tarball(tarball: str | Path, version: str) -> str | N
         release_file = tar.extractfile(matches[0])
         if release_file is None:
             return None
-        full_release_notes = release_file.read().decode()
-        return "\n".join(
-            line
-            for line in full_release_notes.splitlines()
-            if not ("unreleased" in line.lower() and "**" in line)
-        )
+        return _without_unreleased_header(release_file.read().decode())
 
 
 def get_app_json(tarball: str | Path) -> dict[str, Any]:

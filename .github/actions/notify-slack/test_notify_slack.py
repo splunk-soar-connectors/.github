@@ -57,6 +57,25 @@ def test_release_message_includes_bullets_from_structured_notes():
     assert "- -" not in message
 
 
+def test_release_announcement_ignores_bullets_in_fenced_examples():
+    notes = [
+        "# Features",
+        "- Documented the input format.",
+        "",
+        "    ~~~markdown",
+        "    - Example input.",
+        "    ~~~",
+        "",
+        "# Bug Fixes",
+        "- Fixed retries.",
+    ]
+
+    assert MODULE._convert_release_notes_to_slack_list(notes) == [
+        "   ●   Documented the input format.",
+        "   ●   Fixed retries.",
+    ]
+
+
 def test_pending_review_message_includes_release_version():
     message = MODULE._build_message(
         app_name="Test App",

@@ -16,6 +16,7 @@ MODULE = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(MODULE)
 
 from utils.api.splunkbase import build_user_agent
+from utils.update_version import format_release_notes
 
 
 def test_logging_uses_only_time_level_and_message(monkeypatch):
@@ -81,15 +82,38 @@ def test_github_outputs_include_previous_release_version(tmp_path, monkeypatch):
     assert "previous_release_version=1.2.3\n" in output_path.read_text()
 
 
-def test_release_notes_can_be_read_from_queued_tarball(tmp_path):
+@pytest.mark.parametrize("source", ["workspace", "tarball"])
+@pytest.mark.parametrize(
+    ("published_notes", "expected"),
+    [
+        ("**Unreleased**\n\n* Fixed upload handling.\n", "\n* Fixed upload handling."),
+        (
+            format_release_notes(
+                "# Bug Fixes\n- Fixed error handling for **Unreleased** builds.\n"
+            ),
+            "# Bug Fixes\n- Fixed error handling for **Unreleased** builds.",
+        ),
+    ],
+    ids=["legacy-header", "structured-unreleased-mention"],
+)
+def test_reading_versioned_release_notes_removes_only_the_legacy_header(
+    tmp_path, source, published_notes, expected
+):
+    if source == "workspace":
+        notes = tmp_path / "release_notes" / "2.3.4.md"
+        notes.parent.mkdir()
+        notes.write_text(published_notes, encoding="utf-8")
+        assert MODULE.get_release_notes("2.3.4", tmp_path) == expected
+        return
+
     tarball = tmp_path / "connector.tgz"
-    release_notes = b"**Unreleased**\n\n* Fixed upload handling.\n"
+    release_notes = published_notes.encode()
     info = tarfile.TarInfo("connector/release_notes/2.3.4.md")
     info.size = len(release_notes)
     with tarfile.open(tarball, "w:gz") as archive:
         archive.addfile(info, io.BytesIO(release_notes))
 
-    assert MODULE.get_release_notes_from_tarball(tarball, "2.3.4") == ("\n* Fixed upload handling.")
+    assert MODULE.get_release_notes_from_tarball(tarball, "2.3.4") == expected
 
 
 def test_structured_rate_limit_result_is_written(tmp_path, monkeypatch):

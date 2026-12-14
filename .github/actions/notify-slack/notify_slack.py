@@ -20,6 +20,7 @@ if os.path.exists("/opt/homebrew/lib"):
 import cairosvg
 import requests
 from jinja2 import Environment, FileSystemLoader
+from markdown_it import MarkdownIt
 from slack_sdk import WebClient
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
@@ -55,9 +56,15 @@ def _convert_release_notes_to_slack_list(release_notes):
     if not release_notes:
         return []
 
+    code_lines = {
+        line
+        for token in MarkdownIt("commonmark").parse("\n".join(release_notes))
+        if token.type in {"fence", "code_block"} and token.map
+        for line in range(*token.map)
+    }
     converted_notes, parent_depths = [], [0]
-    for note in release_notes:
-        if not note:
+    for index, note in enumerate(release_notes):
+        if not note or index in code_lines:
             continue
         note_match = RELEASE_NOTE_PATTERN.match(note)
         if not note_match:

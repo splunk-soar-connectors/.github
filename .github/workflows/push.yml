@@ -232,6 +232,14 @@ jobs:
             @semantic-release/git \
             conventional-changelog-conventionalcommits@9.3.1
 
+      - name: Set up Python for release notes
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Install release notes dependencies
+        run: python -m pip install -r dotgithub/.github/utils/release-notes-requirements.txt
+
       - name: Fetch release notes refs
         working-directory: app
         env:

@@ -28,6 +28,19 @@ COMMENT_ONLY_NOTES = "# Breaking Changes\n\n# Features\n<!--\n# Bug Fixes\n- Add
 ORDERED_PLACEHOLDERS = STRUCTURED_SKELETON + "\n1.\n2)\n"
 SETEXT_PLACEHOLDERS = STRUCTURED_SKELETON + "\nHeading only\n============\n\nAnother heading\n---\n"
 THEMATIC_BREAKS = STRUCTURED_SKELETON + "\n---\n* * *\n___\n"
+REFERENCE_ONLY_NOTES = (
+    "# Breaking Changes\n\n# Features\n\n[docs]: https://example.com/guide\n\n# Bug Fixes\n"
+)
+NESTED_FENCE_NOTES = (
+    "# Features\n- Documented HTML comments.\n\n    ```html\n    <!--\n    ```\n\n"
+    "# Bug Fixes\n- Fixed retries."
+)
+REFERENCED_LINK_NOTES = (
+    "# Features\n\n[docs]: https://example.com/guide\n\n# Bug Fixes\n- Updated [the guide][docs]."
+)
+REFERENCED_LINK_RELEASE = (
+    "[docs]: https://example.com/guide\n\n# Bug Fixes\n- Updated [the guide][docs]."
+)
 INLINE_CODE_NOTES = "# Bug Fixes\n- Handle `<!--` tokens in HTML.\n- Fixed retries."
 STRUCTURED_FENCED_NOTES = (
     "# Features\n- Added a Markdown example.\n\n"
@@ -72,6 +85,8 @@ def connector_notes(tmp_path):
         ),
         (STRUCTURED_NOTES, STRUCTURED_RELEASE, STRUCTURED_SKELETON),
         (INLINE_CODE_NOTES, INLINE_CODE_NOTES, STRUCTURED_SKELETON),
+        (NESTED_FENCE_NOTES, NESTED_FENCE_NOTES, STRUCTURED_SKELETON),
+        (REFERENCED_LINK_NOTES, REFERENCED_LINK_RELEASE, STRUCTURED_SKELETON),
         (STRUCTURED_FENCED_NOTES, STRUCTURED_FENCED_NOTES, STRUCTURED_SKELETON),
         (
             LEGACY_FENCED_NOTES,
@@ -89,6 +104,8 @@ def connector_notes(tmp_path):
         "legacy-with-commented-heading",
         "structured",
         "inline-code",
+        "nested-fence",
+        "linked-entry",
         "structured-fence",
         "fenced-example",
         "structured-ordered-entry",
@@ -121,6 +138,7 @@ def test_versioned_release_notes_and_both_reset_paths(connector_notes, notes, ve
         ORDERED_PLACEHOLDERS,
         SETEXT_PLACEHOLDERS,
         THEMATIC_BREAKS,
+        REFERENCE_ONLY_NOTES,
     ],
     ids=[
         "legacy",
@@ -129,6 +147,7 @@ def test_versioned_release_notes_and_both_reset_paths(connector_notes, notes, ve
         "ordered-markers",
         "setext-headings",
         "thematic-breaks",
+        "reference-only",
     ],
 )
 def test_release_notes_require_visible_entries(connector_notes, notes):
@@ -157,7 +176,10 @@ def test_release_notes_require_visible_entries(connector_notes, notes):
         (ORDERED_PLACEHOLDERS, ""),
         (SETEXT_PLACEHOLDERS, ""),
         (THEMATIC_BREAKS, ""),
+        (REFERENCE_ONLY_NOTES, ""),
         (INLINE_CODE_NOTES, INLINE_CODE_NOTES),
+        (NESTED_FENCE_NOTES, NESTED_FENCE_NOTES),
+        (REFERENCED_LINK_NOTES, REFERENCED_LINK_RELEASE),
         (STRUCTURED_FENCED_NOTES, STRUCTURED_FENCED_NOTES),
         (LEGACY_FENCED_NOTES, LEGACY_FENCED_NOTES.removeprefix("**Unreleased**\n").rstrip("\n")),
         ("**Unreleased**\n\n", ""),
@@ -171,7 +193,10 @@ def test_release_notes_require_visible_entries(connector_notes, notes):
         "ordered-markers",
         "setext-headings",
         "thematic-breaks",
+        "reference-only",
         "inline-code",
+        "nested-fence",
+        "linked-entry",
         "structured-fence",
         "fenced-example",
         "empty-legacy",
