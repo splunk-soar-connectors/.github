@@ -175,16 +175,23 @@ def format_release_notes(notes: str, *, preview: bool = False) -> str:
     headings, tokens = parse_structured_notes(notes, lines, env)
     if not headings:
         # Legacy notes accept freeform lines, including asterisk bullets without a space.
-        body = "\n".join(
-            line
-            for line in notes.splitlines()
-            if line.strip().casefold() != LEGACY_HEADER.casefold() and (preview or line.strip())
-        ).rstrip("\n")
+        if preview:
+            # Match the original preview's exact header removal and retain fenced example text.
+            body = "\n".join(line for line in notes.splitlines() if line != LEGACY_HEADER).rstrip(
+                "\n"
+            )
+        else:
+            body = "\n".join(
+                line
+                for line in notes.splitlines()
+                if line.strip() and line.strip().casefold() != LEGACY_HEADER.casefold()
+            )
         visible = HTML_COMMENT.sub("", body)
         return (
             body
             if any(
-                line.strip() and line.rstrip() not in SECTION_HEADINGS
+                line.strip().casefold() not in {"", LEGACY_HEADER.casefold()}
+                and line.rstrip() not in SECTION_HEADINGS
                 for line in visible.splitlines()
             )
             else ""

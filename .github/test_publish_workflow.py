@@ -52,6 +52,9 @@ STRUCTURED_FENCED_NOTES = (
 LEGACY_FENCED_NOTES = (
     "**Unreleased**\n\n* Documented the generated Markdown.\n\n```markdown\n# Features\n```\n"
 )
+LEGACY_INDENTED_FENCE_NOTES = (
+    "**Unreleased**\n\n* Documented the template.\n\n```markdown\n    **Unreleased**\n```\n"
+)
 STRUCTURED_NOTES = (
     "# Breaking Changes\n\n- Removed an obsolete option.\n\n"
     "# Features\n\n<!--\n# Bug Fixes\n- Add entries here.\n-->\n-\n\n"
@@ -213,6 +216,10 @@ def test_older_publish_workflow_can_prepare_legacy_notes_without_the_parser(conn
         (REFERENCED_LINK_NOTES, REFERENCED_LINK_RELEASE),
         (STRUCTURED_FENCED_NOTES, STRUCTURED_FENCED_NOTES),
         (LEGACY_FENCED_NOTES, LEGACY_FENCED_NOTES.removeprefix("**Unreleased**\n").rstrip("\n")),
+        (
+            LEGACY_INDENTED_FENCE_NOTES,
+            LEGACY_INDENTED_FENCE_NOTES.removeprefix("**Unreleased**\n").rstrip("\n"),
+        ),
         ("**Unreleased**\n\n", ""),
         (None, ""),
     ],
@@ -234,6 +241,7 @@ def test_older_publish_workflow_can_prepare_legacy_notes_without_the_parser(conn
         "linked-entry",
         "structured-fence",
         "fenced-example",
+        "fenced-indented-header-text",
         "empty-legacy",
         "missing",
     ],

@@ -17,7 +17,9 @@ Please take the following steps to contribute a change and have it published to 
   1. Install [pre-commit](https://pre-commit.com/#install) on your system, if not already installed,
      and then run `pre-commit install` while inside the app repo. _Note: This step is not required, but **strongly** recommended! It will allow you to catch issues before even pushing any code._
   1. Create a local `feature` branch from `main` and make your changes on `feature`.
-     Add release notes to `release_notes/unreleased.md` as bullets. If the file has `# Breaking Changes`, `# Features`, and `# Bug Fixes` headings, put each bullet under the heading that describes the change. If the file has an `**Unreleased**` header, put the bullets beneath it. [Legacy example](https://github.com/splunk-soar-connectors/screenshotmachine/commit/679403aaee1c5d92adcc9c7743deba419d519c9f)
+     Add release notes to `release_notes/unreleased.md`. For the legacy format, put your notes below `**Unreleased**`. [Legacy example](https://github.com/splunk-soar-connectors/screenshotmachine/commit/679403aaee1c5d92adcc9c7743deba419d519c9f)
+
+     For structured notes, use the `# Breaking Changes`, `# Features`, and `# Bug Fixes` headings and put ordinary text bullets under the relevant heading. When migrating, replace `**Unreleased**` with the three-heading template. Hybrid files, checkbox-only items, and image-only HTML are outside the supported structured format.
      Use flat `* ` bullets for release announcements in Slack. Hyphen bullets, numbered lists, and deeply nested lists are outside the Slack announcement format. Structured release notes require the updated reusable publish workflow.
   1. Remember to add your name to the contributors list in the app JSON! [Example](https://github.com/splunk-soar-connectors/smime/blob/main/smime.json#L14)
   1. Push your `feature` branch to the remote repo, and ensure all automated checks are passing for your
