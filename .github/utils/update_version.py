@@ -117,20 +117,30 @@ def section_headings(lines: list[str], tokens: list[Token]) -> list[int]:
     ]
 
 
-def starts_with_legacy_header(lines: list[str]) -> bool:
-    first_line = next((line.strip() for line in lines if line.strip()), "")
-    return is_legacy_header(first_line)
-
-
 def is_legacy_header(line: str) -> bool:
     return LEGACY_HEADER_PATTERN.fullmatch(line.strip()) is not None
+
+
+def find_legacy_header(notes: str) -> int | None:
+    """Find the leading legacy header after any leading standalone HTML comments."""
+    notes = notes.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+    remaining = notes.lstrip()
+    while remaining.startswith("<!--"):
+        _, end, after_comment = remaining.partition("-->")
+        if not end or after_comment.partition("\n")[0].strip():
+            return None
+        remaining = after_comment.lstrip()
+
+    if is_legacy_header(remaining.partition("\n")[0]):
+        return notes.count("\n", 0, len(notes) - len(remaining))
+    return None
 
 
 def parse_structured_notes(
     notes: str, lines: list[str], env: dict
 ) -> tuple[list[int], list[Token]]:
     candidates = {line.rstrip() for line in lines} & set(SECTION_HEADINGS)
-    legacy_header = starts_with_legacy_header(lines)
+    legacy_header = find_legacy_header(notes) is not None
     if not candidates or (legacy_header and candidates != set(SECTION_HEADINGS)):
         return [], []
 

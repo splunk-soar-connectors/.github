@@ -191,12 +191,25 @@ def test_release_notes_require_visible_entries(connector_notes, notes):
     assert connector_notes.read_text() == notes
 
 
-def test_older_publish_workflow_can_prepare_legacy_notes_without_the_parser(connector_notes):
-    connector_notes.write_text("\ufeff" + LEGACY_COMPACT_NOTES)
+@pytest.mark.parametrize(
+    ("notes", "versioned"),
+    [
+        ("\ufeff" + LEGACY_COMPACT_NOTES, "*Fixed retries."),
+        (
+            "<!-- Add notes here -->\n\n" + LEGACY_FENCED_NOTES,
+            "<!-- Add notes here -->\n* Documented the generated Markdown.\n```markdown\n# Features\n```",
+        ),
+    ],
+    ids=["compact-asterisk", "leading-comment-and-fence"],
+)
+def test_older_publish_workflow_can_prepare_legacy_notes_without_the_parser(
+    connector_notes, notes, versioned
+):
+    connector_notes.write_text(notes)
     app = connector_notes.parent.parent
     subprocess.run([sys.executable, "-S", "update_version.py", "1.2.4"], cwd=app, check=True)
 
-    assert (connector_notes.parent / "1.2.4.md").read_text() == "*Fixed retries."
+    assert (connector_notes.parent / "1.2.4.md").read_text() == versioned
     assert connector_notes.read_text() == "**Unreleased**\n"
 
 

@@ -87,8 +87,9 @@ def test_github_outputs_include_previous_release_version(tmp_path, monkeypatch):
     ("published_notes", "expected"),
     [
         ("**Unreleased**\n\n* Fixed upload handling.\n", "\n* Fixed upload handling."),
+        ("**Unreleased:**\n\n* Fixed upload handling.\n", "\n* Fixed upload handling."),
         (
-            "<!--\nExisting notes\n-->\n\n**Unreleased**\n\n* Fixed upload handling.\n",
+            "<!--\nExisting notes\n-->\n\n# **Unreleased**\n\n* Fixed upload handling.\n",
             "<!--\nExisting notes\n-->\n\n\n* Fixed upload handling.",
         ),
         (
@@ -98,7 +99,12 @@ def test_github_outputs_include_previous_release_version(tmp_path, monkeypatch):
             "# Bug Fixes\n- Fixed error handling for **Unreleased** builds.",
         ),
     ],
-    ids=["legacy-header", "legacy-header-after-comment", "structured-unreleased-mention"],
+    ids=[
+        "legacy-header",
+        "legacy-header-with-colon",
+        "legacy-heading-after-comment",
+        "structured-unreleased-mention",
+    ],
 )
 def test_reading_versioned_release_notes_removes_only_the_legacy_header(
     tmp_path, source, published_notes, expected

@@ -28,6 +28,7 @@ from utils.api.splunkbase import (
     SplunkbaseUploadError,
     SplunkbaseValidationFailed,
 )
+from utils.update_version import find_legacy_header
 
 NEW_APP_WARNING_MESSAGE = (
     "Successfully uploaded a NEW APP to Splunkbase. "
@@ -87,20 +88,9 @@ def parse_args() -> argparse.Namespace:
 
 
 def _without_unreleased_header(notes: str) -> str:
-    remaining = notes.lstrip()
-    while remaining.startswith("<!--"):
-        _, end, after_comment = remaining.partition("-->")
-        if not end or after_comment.partition("\n")[0].strip():
-            break
-        remaining = after_comment.lstrip()
-
-    first_note_line = notes.count("\n", 0, len(notes) - len(remaining))
     lines = notes.splitlines()
-    if (
-        first_note_line < len(lines)
-        and lines[first_note_line].strip().casefold() == "**unreleased**"
-    ):
-        del lines[first_note_line]
+    if (header_line := find_legacy_header(notes)) is not None:
+        del lines[header_line]
     return "\n".join(lines)
 
 
