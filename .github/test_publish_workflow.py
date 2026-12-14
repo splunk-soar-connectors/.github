@@ -1,5 +1,10 @@
+import json
 from pathlib import Path
+import shutil
+import subprocess
+import sys
 
+import pytest
 import yaml
 
 
@@ -15,6 +20,114 @@ NOTIFY_ACTION = Path(__file__).parent / "actions" / "notify-slack" / "action.yml
 NOTIFY_SCRIPT = Path(__file__).parent / "actions" / "notify-slack" / "notify_slack.py"
 QUEUE_WORKER = Path(__file__).parent / "scripts" / "drain_splunkbase_publish_queue_worker.py"
 WORKER_FAILURE_NOTIFIER = Path(__file__).parent / "scripts" / "notify_splunkbase_publish_worker.py"
+UPDATE_VERSION = Path(__file__).parent / "utils" / "update_version.py"
+LEGACY_NOTES = "**Unreleased**\n\n* Fixed retries.\n\n* Updated help text.\n"
+STRUCTURED_SKELETON = "# Breaking Changes\n\n# Features\n\n# Bug Fixes\n"
+STRUCTURED_NOTES = (
+    "# Breaking Changes\n\n- Removed an obsolete option.\n\n"
+    "# Features\n\n<!-- Add entries here. -->\n-\n\n"
+    "# Bug Fixes\n\n- Fixed retries.\n  Retry limits are configurable.\n"
+)
+STRUCTURED_RELEASE = (
+    "# Breaking Changes\n- Removed an obsolete option.\n\n"
+    "# Bug Fixes\n- Fixed retries.\n  Retry limits are configurable."
+)
+
+
+@pytest.fixture
+def connector_notes(tmp_path):
+    app = tmp_path / "app"
+    notes_dir = app / "release_notes"
+    notes_dir.mkdir(parents=True)
+    (app / "example.json").write_text(
+        '{"appid": "00000000-0000-0000-0000-000000000000", "app_version": "1.2.3"}\n'
+    )
+    (app / "README.md").write_text("Connector Version: 1.2.3\n")
+    shutil.copyfile(UPDATE_VERSION, app / "update_version.py")
+    return notes_dir / "unreleased.md"
+
+
+@pytest.mark.parametrize(
+    ("notes", "versioned", "reset"),
+    [
+        (LEGACY_NOTES, "* Fixed retries.\n* Updated help text.", "**Unreleased**\n"),
+        (STRUCTURED_NOTES, STRUCTURED_RELEASE, STRUCTURED_SKELETON),
+    ],
+    ids=["legacy", "structured"],
+)
+def test_versioned_release_notes_and_both_reset_paths(connector_notes, notes, versioned, reset):
+    app = connector_notes.parent.parent
+    connector_notes.write_text(notes)
+    subprocess.run([sys.executable, "update_version.py", "1.2.4"], cwd=app, check=True)
+
+    assert (connector_notes.parent / "1.2.4.md").read_text() == versioned
+    assert json.loads((app / "example.json").read_text())["app_version"] == "1.2.4"
+    assert connector_notes.read_text() == reset
+
+    steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["semantic-version"]["steps"]
+    clear = next(step["run"] for step in steps if step.get("name") == "Clear unreleased notes")
+    for contents in (reset, notes):
+        connector_notes.write_text(contents)
+        subprocess.run(["bash", "-e", "-c", clear], cwd=app, check=True)
+        assert connector_notes.read_text() == reset
+        assert (connector_notes.parent / "1.2.4.md").read_text() == versioned
+
+
+@pytest.mark.parametrize("notes", ["**Unreleased**\n\n", STRUCTURED_SKELETON])
+def test_heading_only_release_notes_are_rejected(connector_notes, notes):
+    connector_notes.write_text(notes)
+    result = subprocess.run(
+        [sys.executable, "update_version.py", "1.2.4"],
+        cwd=connector_notes.parent.parent,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 1
+    assert "No valid release notes found" in result.stderr
+    assert not (connector_notes.parent / "1.2.4.md").exists()
+    assert connector_notes.read_text() == notes
+
+
+@pytest.mark.parametrize(
+    ("notes", "preview"),
+    [
+        (LEGACY_NOTES, "\n* Fixed retries.\n\n* Updated help text."),
+        (STRUCTURED_NOTES, STRUCTURED_RELEASE),
+        (STRUCTURED_SKELETON, ""),
+        ("**Unreleased**\n\n", ""),
+        (None, ""),
+    ],
+    ids=["legacy", "structured", "empty-structured", "empty-legacy", "missing"],
+)
+def test_preview_shows_only_populated_connector_notes(connector_notes, notes, preview, monkeypatch):
+    app = connector_notes.parent.parent
+    runner_temp = app.parent
+    shared_script = runner_temp / "dotgithub" / ".github" / "utils" / "update_version.py"
+    shared_script.parent.mkdir(parents=True)
+    shutil.copyfile(UPDATE_VERSION, shared_script)
+    if notes is not None:
+        connector_notes.write_text(notes)
+    (app / "release_version.txt").write_text("1.2.4\n")
+    (app / "release_notes.txt").write_text("Commit notes.\n")
+    summary = runner_temp / "summary.md"
+    monkeypatch.setenv("RUNNER_TEMP", str(runner_temp))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+
+    steps = yaml.safe_load(PUSH_WORKFLOW.read_text())["jobs"]["semantic-release-preview"]["steps"]
+    show = next(
+        step["run"] for step in steps if step["name"] == "Show release preview in job summary"
+    )
+    subprocess.run(["bash", "-e", "-o", "pipefail", "-c", show], cwd=app, check=True)
+
+    expected = (
+        "Merging this PR will release `1.2.4` with the following release notes:\n\nCommit notes."
+    )
+    if preview:
+        expected += f"\n\n### Connector release changes\n\n{preview}"
+    assert summary.read_text() == expected + "\n"
+    assert (runner_temp / "release-preview.md").read_text() == summary.read_text()
 
 
 def test_semantic_release_uses_compatible_conventional_commits_preset():

@@ -272,8 +272,8 @@ jobs:
             release_notes=$(<release_notes.txt)
             printf -v message 'Merging this PR will release `%s` with the following release notes:\n\n%s' "$version_number" "$release_notes"
 
-            if [[ -s release_notes/unreleased.md ]]; then
-              connector_changes=$(sed '/^\*\*Unreleased\*\*$/d' release_notes/unreleased.md)
+            connector_changes=$(python3 ../dotgithub/.github/utils/update_version.py --show-release-notes)
+            if [[ -n "$connector_changes" ]]; then
               printf -v message '%s\n\n### Connector release changes\n\n%s' "$message" "$connector_changes"
             fi
           fi

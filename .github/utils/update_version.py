@@ -7,7 +7,12 @@ import subprocess
 from pathlib import Path
 import re
 from datetime import datetime, UTC
-import tomlkit
+
+
+UNRELEASED_NOTES = Path("release_notes/unreleased.md")
+LEGACY_HEADER = "**Unreleased**"
+SECTION_HEADINGS = ("# Breaking Changes", "# Features", "# Bug Fixes")
+SECTION_PATTERN = re.compile(r"^(" + "|".join(SECTION_HEADINGS) + r")[ \t]*$", re.MULTILINE)
 
 
 def find_app_json_name(json_filenames: list[str]) -> str:
@@ -64,6 +69,8 @@ def update_app_version_in_app_json(app_json_name: str, new_version: str) -> None
 
 
 def update_app_version_in_toml(toml_path: Path, new_version: str) -> None:
+    import tomlkit
+
     print(f"Updating {toml_path} with new version: {new_version}")
     with open(toml_path) as f:
         toml_data = tomlkit.load(f)
@@ -88,34 +95,46 @@ def update_app_version_in_readme(readme_path: Path, new_version: str) -> None:
             f.write(line)
 
 
+def format_release_notes(notes: str, *, preview: bool = False) -> str:
+    preamble, *sections = SECTION_PATTERN.split(notes)
+    if not sections:
+        # Keep the legacy preview's spacing and the versioned file's original line filtering.
+        if preview:
+            body = "\n".join(line for line in notes.splitlines() if line != LEGACY_HEADER)
+            return body if body.strip() else ""
+        return "\n".join(
+            line
+            for line in notes.splitlines()
+            if line.strip() and not ("unreleased" in line.lower() and "**" in line)
+        )
+
+    preamble = "\n".join(line for line in preamble.splitlines() if line.strip() != LEGACY_HEADER)
+    blocks = []
+    for heading, body in [("", preamble), *zip(sections[::2], sections[1::2])]:
+        visible_body = re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL)
+        if any(
+            line.strip() and not re.fullmatch(r"[-+*]|#{1,6}(?:[ \t].*)?", line.strip())
+            for line in visible_body.splitlines()
+        ):
+            body = body.strip("\n")
+            blocks.append(f"{heading}\n{body}" if heading else body)
+    return "\n\n".join(blocks)
+
+
+def reset_release_notes(notes: str) -> None:
+    header = "\n\n".join(SECTION_HEADINGS) if SECTION_PATTERN.search(notes) else LEGACY_HEADER
+    UNRELEASED_NOTES.write_text(header + "\n", encoding="utf-8")
+
+
 def generate_release_notes(new_version: str) -> None:
     print("Generating new release notes from unreleased.md")
-    # Get release notes from unreleased.md
-    with open("release_notes/unreleased.md") as f:
-        release_notes = f.read()
+    notes = UNRELEASED_NOTES.read_text(encoding="utf-8")
+    versioned_notes = format_release_notes(notes)
+    if not versioned_notes:
+        raise SystemExit("No valid release notes found, not adding to official release notes")
 
-    # Copy release notes to new version.md
-    with open(f"release_notes/{new_version}.md", "w") as f:
-        if not release_notes:
-            print("Release notes not formatted correctly, not adding to official release notes")
-            exit(1)
-        versioned_release_notes = []
-        for line in release_notes.splitlines():
-            if line.strip() and not ("unreleased" in line.lower() and "**" in line):
-                versioned_release_notes.append(line)
-        if versioned_release_notes:
-            for line in versioned_release_notes[:-1]:
-                f.write(line + "\n")
-            # Write the last line without a newline
-            f.write(versioned_release_notes[-1])
-        else:
-            print("No valid release notes found, not adding to official release notes")
-            exit(1)
-
-    # Clear release notes from unreleased.md
-    with open("release_notes/unreleased.md", "w") as f:
-        f.truncate(0)
-        f.write("**Unreleased**\n")
+    UNRELEASED_NOTES.with_name(f"{new_version}.md").write_text(versioned_notes, encoding="utf-8")
+    reset_release_notes(notes)
 
 
 def create_cmdline_parser() -> argparse.ArgumentParser:
@@ -124,7 +143,7 @@ def create_cmdline_parser() -> argparse.ArgumentParser:
     """
     argparser = argparse.ArgumentParser()
     argparser.add_argument(
-        "new_version", type=str, help="The new version the app json will be updated to"
+        "new_version", nargs="?", help="The new version the app json will be updated to"
     )
     argparser.add_argument(
         "release_notes",
@@ -132,6 +151,9 @@ def create_cmdline_parser() -> argparse.ArgumentParser:
         nargs="?",
         help="The release notes for the new version (optional, can also be passed via RELEASE_NOTES env var)",
     )
+    notes_mode = argparser.add_mutually_exclusive_group()
+    notes_mode.add_argument("--clear-release-notes", action="store_true")
+    notes_mode.add_argument("--show-release-notes", action="store_true")
 
     return argparser
 
@@ -189,4 +211,11 @@ def main(**kwargs):
 if __name__ == "__main__":
     parser = create_cmdline_parser()
     options = vars(parser.parse_args())
-    main(**options)
+    if options["clear_release_notes"] or options["show_release_notes"]:
+        notes = UNRELEASED_NOTES.read_text(encoding="utf-8") if UNRELEASED_NOTES.exists() else ""
+        if options["clear_release_notes"]:
+            reset_release_notes(notes)
+        else:
+            print(format_release_notes(notes, preview=True), end="")
+    else:
+        main(**options)
