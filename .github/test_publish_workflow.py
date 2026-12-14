@@ -23,6 +23,7 @@ QUEUE_WORKER = Path(__file__).parent / "scripts" / "drain_splunkbase_publish_que
 WORKER_FAILURE_NOTIFIER = Path(__file__).parent / "scripts" / "notify_splunkbase_publish_worker.py"
 UPDATE_VERSION = Path(__file__).parent / "utils" / "update_version.py"
 LEGACY_NOTES = "**Unreleased**\n\n* Fixed retries.\n\n* Updated help text.\n"
+LEGACY_COMPACT_NOTES = "**Unreleased**\n*Fixed retries.\n"
 STRUCTURED_SKELETON = "# Breaking Changes\n\n# Features\n\n# Bug Fixes\n"
 COMMENT_ONLY_NOTES = "# Breaking Changes\n\n# Features\n<!--\n# Bug Fixes\n- Add an entry here.\n-->\n\n# Bug Fixes\n"
 ORDERED_PLACEHOLDERS = STRUCTURED_SKELETON + "\n1.\n2)\n"
@@ -41,6 +42,7 @@ REFERENCED_LINK_NOTES = (
 REFERENCED_LINK_RELEASE = (
     "[docs]: https://example.com/guide\n\n# Bug Fixes\n- Updated [the guide][docs]."
 )
+NESTED_REFERENCE_NOTES = "# Features\n-\n    [docs]: https://example.com/guide\n\n# Bug Fixes\n- Updated [the guide][docs]."
 INLINE_CODE_NOTES = "# Bug Fixes\n- Handle `<!--` tokens in HTML.\n- Fixed retries."
 STRUCTURED_FENCED_NOTES = (
     "# Features\n- Added a Markdown example.\n\n"
@@ -78,6 +80,7 @@ def connector_notes(tmp_path):
     ("notes", "versioned", "reset"),
     [
         (LEGACY_NOTES, "* Fixed retries.\n* Updated help text.", "**Unreleased**\n"),
+        (LEGACY_COMPACT_NOTES, "*Fixed retries.", "**Unreleased**\n"),
         (
             "**Unreleased**\n<!--\n# Features\n-->\n* Updated help text.\n",
             "<!--\n# Features\n-->\n* Updated help text.",
@@ -87,6 +90,7 @@ def connector_notes(tmp_path):
         (INLINE_CODE_NOTES, INLINE_CODE_NOTES, STRUCTURED_SKELETON),
         (NESTED_FENCE_NOTES, NESTED_FENCE_NOTES, STRUCTURED_SKELETON),
         (REFERENCED_LINK_NOTES, REFERENCED_LINK_RELEASE, STRUCTURED_SKELETON),
+        (NESTED_REFERENCE_NOTES, REFERENCED_LINK_RELEASE, STRUCTURED_SKELETON),
         (STRUCTURED_FENCED_NOTES, STRUCTURED_FENCED_NOTES, STRUCTURED_SKELETON),
         (
             LEGACY_FENCED_NOTES,
@@ -101,11 +105,13 @@ def connector_notes(tmp_path):
     ],
     ids=[
         "legacy",
+        "legacy-compact-asterisk",
         "legacy-with-commented-heading",
         "structured",
         "inline-code",
         "nested-fence",
         "linked-entry",
+        "nested-link-definition",
         "structured-fence",
         "fenced-example",
         "structured-ordered-entry",
@@ -170,6 +176,7 @@ def test_release_notes_require_visible_entries(connector_notes, notes):
     ("notes", "preview"),
     [
         (LEGACY_NOTES, "\n* Fixed retries.\n\n* Updated help text."),
+        (LEGACY_COMPACT_NOTES, "*Fixed retries."),
         (STRUCTURED_NOTES, STRUCTURED_RELEASE),
         (STRUCTURED_SKELETON, ""),
         (COMMENT_ONLY_NOTES, ""),
@@ -187,6 +194,7 @@ def test_release_notes_require_visible_entries(connector_notes, notes):
     ],
     ids=[
         "legacy",
+        "legacy-compact-asterisk",
         "structured",
         "empty-structured",
         "comment-only",

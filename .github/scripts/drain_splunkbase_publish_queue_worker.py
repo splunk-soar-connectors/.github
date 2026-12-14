@@ -4,6 +4,7 @@
 #   "backoff>=2.2.1,<3.0.0",
 #   "cairosvg==2.7.0",
 #   "jinja2==3.1.5",
+#   "markdown-it-py==4.3.0",
 #   "packaging>=24.2,<26.0",
 #   "requests>=2.32.3,<3.0.0",
 #   "slack-sdk==3.41.0",

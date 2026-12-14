@@ -76,6 +76,24 @@ def test_release_announcement_ignores_bullets_in_fenced_examples():
     ]
 
 
+def test_release_announcement_ignores_bullets_in_html_comments():
+    notes = format_release_notes(
+        "# Features\n\n<!--\n- Add release notes here.\n-->\n\n- Added retries.\n"
+    )
+
+    assert MODULE._convert_release_notes_to_slack_list(notes.splitlines()) == [
+        "   ●   Added retries."
+    ]
+
+
+def test_release_announcement_preserves_compact_legacy_bullets():
+    notes = format_release_notes("**Unreleased**\n*Fixed retries.\n")
+
+    assert MODULE._convert_release_notes_to_slack_list(notes.splitlines()) == [
+        "   ●   Fixed retries."
+    ]
+
+
 def test_pending_review_message_includes_release_version():
     message = MODULE._build_message(
         app_name="Test App",

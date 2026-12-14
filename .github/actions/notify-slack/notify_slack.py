@@ -56,15 +56,15 @@ def _convert_release_notes_to_slack_list(release_notes):
     if not release_notes:
         return []
 
-    code_lines = {
+    ignored_lines = {
         line
         for token in MarkdownIt("commonmark").parse("\n".join(release_notes))
-        if token.type in {"fence", "code_block"} and token.map
+        if token.type in {"fence", "code_block", "html_block"} and token.map
         for line in range(*token.map)
     }
     converted_notes, parent_depths = [], [0]
     for index, note in enumerate(release_notes):
-        if not note or index in code_lines:
+        if not note or index in ignored_lines:
             continue
         note_match = RELEASE_NOTE_PATTERN.match(note)
         if not note_match:

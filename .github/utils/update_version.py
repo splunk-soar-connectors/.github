@@ -8,6 +8,7 @@ from collections.abc import Iterator
 from pathlib import Path
 import re
 from datetime import datetime, UTC
+from textwrap import dedent
 
 from markdown_it import MarkdownIt
 from markdown_it.token import Token
@@ -113,6 +114,11 @@ def section_headings(lines: list[str], tokens: list[Token]) -> list[int]:
     ]
 
 
+def starts_with_legacy_header(lines: list[str]) -> bool:
+    first_line = next((line.strip() for line in lines if line.strip()), "")
+    return first_line.casefold() == LEGACY_HEADER.casefold()
+
+
 def entry_lines(tokens: list[Token]) -> Iterator[int]:
     for index, token in enumerate(tokens):
         if not token.map:
@@ -137,8 +143,17 @@ def format_release_notes(notes: str, *, preview: bool = False) -> str:
     notes = notes.replace("\r\n", "\n").replace("\r", "\n")
     lines = notes.split("\n")
     env = {"references": {}}
-    tokens = MARKDOWN.parse(notes, env)
+    tokens = [] if starts_with_legacy_header(lines) else MARKDOWN.parse(notes, env)
     headings = section_headings(lines, tokens)
+    if not headings:
+        # Legacy notes accept freeform lines, including asterisk bullets without a space.
+        body = "\n".join(
+            line
+            for line in notes.splitlines()
+            if line.strip().casefold() != LEGACY_HEADER.casefold() and (preview or line.strip())
+        ).rstrip("\n")
+        return body if body.strip() else ""
+
     entries = [
         line
         for line in entry_lines(tokens)
@@ -146,13 +161,6 @@ def format_release_notes(notes: str, *, preview: bool = False) -> str:
     ]
     if not entries:
         return ""
-    if not headings:
-        # Preserve the legacy preview's spacing and versioned files' blank-line filtering.
-        return "\n".join(
-            line
-            for line in notes.splitlines()
-            if line.strip().casefold() != LEGACY_HEADER.casefold() and (preview or line.strip())
-        ).rstrip("\n")
 
     blocks = []
     kept_ranges = []
@@ -171,13 +179,16 @@ def format_release_notes(notes: str, *, preview: bool = False) -> str:
     for reference in env["references"].values():
         start, end = reference["map"]
         if not any(first <= start < last for first, last in kept_ranges):
-            definitions.append("\n".join(lines[start:end]))
+            definitions.append(dedent("\n".join(lines[start:end])))
 
     return "\n\n".join([*definitions, *blocks])
 
 
 def reset_release_notes(notes: str) -> None:
-    structured = section_headings(notes.split("\n"), MARKDOWN.parse(notes))
+    lines = notes.split("\n")
+    structured = not starts_with_legacy_header(lines) and section_headings(
+        lines, MARKDOWN.parse(notes)
+    )
     header = "\n\n".join(SECTION_HEADINGS) if structured else LEGACY_HEADER
     UNRELEASED_NOTES.write_text(header + "\n", encoding="utf-8")
 
