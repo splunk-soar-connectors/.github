@@ -1,10 +1,16 @@
+import json
 from pathlib import Path
+import shutil
+import subprocess
+import sys
 
+import pytest
 import yaml
 
 
 WORKFLOW = Path(__file__).parent / "workflows" / "publish.yml"
 PUSH_WORKFLOW = Path(__file__).parent / "workflows" / "push.yml"
+PUBLISHING_TESTS = Path(__file__).parent / "workflows" / "publishing-tests.yml"
 DRAIN_WORKFLOW = Path(__file__).parent / "workflows" / "drain-splunkbase-publish-queue.yml"
 WORKER_FAILURE_WORKFLOW = (
     Path(__file__).parent / "workflows" / "notify-splunkbase-publish-queue-worker.yml"
@@ -15,6 +21,312 @@ NOTIFY_ACTION = Path(__file__).parent / "actions" / "notify-slack" / "action.yml
 NOTIFY_SCRIPT = Path(__file__).parent / "actions" / "notify-slack" / "notify_slack.py"
 QUEUE_WORKER = Path(__file__).parent / "scripts" / "drain_splunkbase_publish_queue_worker.py"
 WORKER_FAILURE_NOTIFIER = Path(__file__).parent / "scripts" / "notify_splunkbase_publish_worker.py"
+UPDATE_VERSION = Path(__file__).parent / "utils" / "update_version.py"
+LEGACY_NOTES = "**Unreleased**\n\n* Fixed retries.\n\n* Updated help text.\n"
+LEGACY_COMPACT_NOTES = "**Unreleased**\n*Fixed retries.\n"
+STRUCTURED_SKELETON = "# Breaking Changes\n\n# Features\n\n# Bug Fixes\n"
+PREAMBLE_ONLY_NOTES = "Add release notes in the appropriate section.\n\n" + STRUCTURED_SKELETON
+COMMENT_ONLY_NOTES = "# Breaking Changes\n\n# Features\n<!--\n# Bug Fixes\n- Add an entry here.\n-->\n\n# Bug Fixes\n"
+ORDERED_PLACEHOLDERS = STRUCTURED_SKELETON + "\n1.\n2)\n"
+SETEXT_PLACEHOLDERS = STRUCTURED_SKELETON + "\nHeading only\n============\n\nAnother heading\n---\n"
+THEMATIC_BREAKS = STRUCTURED_SKELETON + "\n---\n* * *\n___\n"
+REFERENCE_ONLY_NOTES = (
+    "# Breaking Changes\n\n# Features\n\n[docs]: https://example.com/guide\n\n# Bug Fixes\n"
+)
+NESTED_FENCE_NOTES = (
+    "# Features\n- Documented HTML comments.\n\n    ```html\n    <!--\n    ```\n\n"
+    "# Bug Fixes\n- Fixed retries."
+)
+REFERENCED_LINK_NOTES = (
+    "# Features\n\n[docs]: https://example.com/guide\n\n# Bug Fixes\n- Updated [the guide][docs]."
+)
+REFERENCED_LINK_RELEASE = (
+    "[docs]: https://example.com/guide\n\n# Bug Fixes\n- Updated [the guide][docs]."
+)
+NESTED_REFERENCE_NOTES = "# Features\n-\n    [docs]: https://example.com/guide\n\n# Bug Fixes\n- Updated [the guide][docs]."
+INLINE_CODE_NOTES = "# Bug Fixes\n- Handle `<!--` tokens in HTML.\n- Fixed retries."
+STRUCTURED_FENCED_NOTES = (
+    "# Features\n- Added a Markdown example.\n\n"
+    "~~~~markdown\n# Bug Fixes\n<!-- example\n~~~\n~~~~~\n\n"
+    "# Bug Fixes\n- Handle `` `<!--` `` tokens.\n- Fixed retries."
+)
+LEGACY_FENCED_NOTES = (
+    "**Unreleased**\n\n* Documented the generated Markdown.\n\n```markdown\n# Features\n```\n"
+)
+LEGACY_INDENTED_FENCE_NOTES = (
+    "**Unreleased**\n\n* Documented the template.\n\n```markdown\n    **Unreleased**\n```\n"
+)
+STRUCTURED_NOTES = (
+    "# Breaking Changes\n\n- Removed an obsolete option.\n\n"
+    "# Features\n\n<!--\n# Bug Fixes\n- Add entries here.\n-->\n-\n\n"
+    "# Bug Fixes\n\n- Fixed retries.\n  Retry limits are configurable.\n"
+)
+STRUCTURED_RELEASE = (
+    "# Breaking Changes\n- Removed an obsolete option.\n\n"
+    "# Bug Fixes\n- Fixed retries.\n  Retry limits are configurable."
+)
+
+
+@pytest.fixture
+def connector_notes(tmp_path):
+    app = tmp_path / "app"
+    notes_dir = app / "release_notes"
+    notes_dir.mkdir(parents=True)
+    (app / "example.json").write_text(
+        '{"appid": "00000000-0000-0000-0000-000000000000", "app_version": "1.2.3"}\n'
+    )
+    (app / "README.md").write_text("Connector Version: 1.2.3\n")
+    shutil.copyfile(UPDATE_VERSION, app / "update_version.py")
+    return notes_dir / "unreleased.md"
+
+
+@pytest.mark.parametrize(
+    ("notes", "versioned", "reset"),
+    [
+        (LEGACY_NOTES, "* Fixed retries.\n* Updated help text.", "**Unreleased**\n"),
+        (LEGACY_COMPACT_NOTES, "*Fixed retries.", "**Unreleased**\n"),
+        ("**Unreleased**\n\n## Bug Fixes\n", "## Bug Fixes", "**Unreleased**\n"),
+        (
+            "**Unreleased**\n<!--\n# Features\n-->\n* Updated help text.\n",
+            "<!--\n# Features\n-->\n* Updated help text.",
+            "**Unreleased**\n",
+        ),
+        (STRUCTURED_NOTES, STRUCTURED_RELEASE, STRUCTURED_SKELETON),
+        ("# Bug Fixes\n\n* Fixed retries.\n", "# Bug Fixes\n* Fixed retries.", STRUCTURED_SKELETON),
+        ("\ufeff" + STRUCTURED_NOTES, STRUCTURED_RELEASE, STRUCTURED_SKELETON),
+        ("**Unreleased**\n\n" + STRUCTURED_NOTES, STRUCTURED_RELEASE, STRUCTURED_SKELETON),
+        (INLINE_CODE_NOTES, INLINE_CODE_NOTES, STRUCTURED_SKELETON),
+        (NESTED_FENCE_NOTES, NESTED_FENCE_NOTES, STRUCTURED_SKELETON),
+        (REFERENCED_LINK_NOTES, REFERENCED_LINK_RELEASE, STRUCTURED_SKELETON),
+        (NESTED_REFERENCE_NOTES, REFERENCED_LINK_RELEASE, STRUCTURED_SKELETON),
+        (STRUCTURED_FENCED_NOTES, STRUCTURED_FENCED_NOTES, STRUCTURED_SKELETON),
+        (
+            LEGACY_FENCED_NOTES,
+            "* Documented the generated Markdown.\n```markdown\n# Features\n```",
+            "**Unreleased**\n",
+        ),
+        (
+            "# Bug Fixes\n\n1. Fixed retries.\n---\n",
+            "# Bug Fixes\n1. Fixed retries.\n---",
+            STRUCTURED_SKELETON,
+        ),
+    ],
+    ids=[
+        "legacy",
+        "legacy-compact-asterisk",
+        "legacy-subsection",
+        "legacy-with-commented-heading",
+        "structured",
+        "structured-asterisk",
+        "structured-bom",
+        "structured-with-legacy-header",
+        "inline-code",
+        "nested-fence",
+        "linked-entry",
+        "nested-link-definition",
+        "structured-fence",
+        "fenced-example",
+        "structured-ordered-entry",
+    ],
+)
+def test_versioned_release_notes_and_both_reset_paths(connector_notes, notes, versioned, reset):
+    app = connector_notes.parent.parent
+    connector_notes.write_text(notes)
+    subprocess.run([sys.executable, "update_version.py", "1.2.4"], cwd=app, check=True)
+
+    assert (connector_notes.parent / "1.2.4.md").read_text() == versioned
+    assert json.loads((app / "example.json").read_text())["app_version"] == "1.2.4"
+    assert connector_notes.read_text() == reset
+
+    steps = yaml.safe_load(WORKFLOW.read_text())["jobs"]["semantic-version"]["steps"]
+    clear = next(step["run"] for step in steps if step.get("name") == "Clear unreleased notes")
+    for contents in (reset, notes):
+        connector_notes.write_text(contents)
+        subprocess.run(["bash", "-e", "-c", clear], cwd=app, check=True)
+        assert connector_notes.read_text() == reset
+        assert (connector_notes.parent / "1.2.4.md").read_text() == versioned
+
+
+@pytest.mark.parametrize(
+    "notes",
+    [
+        "**Unreleased**\n\n",
+        "**Unreleased:**\n",
+        "# **Unreleased**\n",
+        STRUCTURED_SKELETON,
+        PREAMBLE_ONLY_NOTES,
+        "\ufeff" + STRUCTURED_SKELETON,
+        "**Unreleased**\n\n" + STRUCTURED_SKELETON,
+        "**Unreleased**\n\n<!-- Add release notes here. -->\n",
+        COMMENT_ONLY_NOTES,
+        ORDERED_PLACEHOLDERS,
+        SETEXT_PLACEHOLDERS,
+        THEMATIC_BREAKS,
+        REFERENCE_ONLY_NOTES,
+    ],
+    ids=[
+        "legacy",
+        "legacy-header-with-colon",
+        "legacy-markdown-heading",
+        "headings",
+        "headings-with-preamble-only",
+        "headings-bom",
+        "headings-with-legacy-header",
+        "legacy-comment-only",
+        "comment-only",
+        "ordered-markers",
+        "setext-headings",
+        "thematic-breaks",
+        "reference-only",
+    ],
+)
+def test_release_notes_require_visible_entries(connector_notes, notes):
+    connector_notes.write_text(notes)
+    result = subprocess.run(
+        [sys.executable, "update_version.py", "1.2.4"],
+        cwd=connector_notes.parent.parent,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 1
+    assert "No valid release notes found" in result.stderr
+    assert not (connector_notes.parent / "1.2.4.md").exists()
+    assert connector_notes.read_text() == notes
+
+
+@pytest.mark.parametrize(
+    ("notes", "versioned"),
+    [
+        ("\ufeff" + LEGACY_COMPACT_NOTES, "*Fixed retries."),
+        (
+            "<!-- Add notes here -->\n\n" + LEGACY_FENCED_NOTES,
+            "<!-- Add notes here -->\n* Documented the generated Markdown.\n```markdown\n# Features\n```",
+        ),
+    ],
+    ids=["compact-asterisk", "leading-comment-and-fence"],
+)
+def test_older_publish_workflow_can_prepare_legacy_notes_without_the_parser(
+    connector_notes, notes, versioned
+):
+    connector_notes.write_text(notes)
+    app = connector_notes.parent.parent
+    subprocess.run([sys.executable, "-S", "update_version.py", "1.2.4"], cwd=app, check=True)
+
+    assert (connector_notes.parent / "1.2.4.md").read_text() == versioned
+    assert connector_notes.read_text() == "**Unreleased**\n"
+
+
+@pytest.mark.parametrize(
+    ("notes", "preview"),
+    [
+        (LEGACY_NOTES, "\n* Fixed retries.\n\n* Updated help text."),
+        (LEGACY_COMPACT_NOTES, "*Fixed retries."),
+        (STRUCTURED_NOTES, STRUCTURED_RELEASE),
+        (STRUCTURED_SKELETON, ""),
+        (PREAMBLE_ONLY_NOTES, ""),
+        ("\ufeff" + STRUCTURED_SKELETON, ""),
+        ("**Unreleased**\n\n" + STRUCTURED_SKELETON, ""),
+        ("**Unreleased**\n\n<!-- Add release notes here. -->\n", ""),
+        (COMMENT_ONLY_NOTES, ""),
+        (ORDERED_PLACEHOLDERS, ""),
+        (SETEXT_PLACEHOLDERS, ""),
+        (THEMATIC_BREAKS, ""),
+        (REFERENCE_ONLY_NOTES, ""),
+        (INLINE_CODE_NOTES, INLINE_CODE_NOTES),
+        (NESTED_FENCE_NOTES, NESTED_FENCE_NOTES),
+        (REFERENCED_LINK_NOTES, REFERENCED_LINK_RELEASE),
+        (STRUCTURED_FENCED_NOTES, STRUCTURED_FENCED_NOTES),
+        (LEGACY_FENCED_NOTES, LEGACY_FENCED_NOTES.removeprefix("**Unreleased**\n").rstrip("\n")),
+        (
+            LEGACY_INDENTED_FENCE_NOTES,
+            LEGACY_INDENTED_FENCE_NOTES.removeprefix("**Unreleased**\n").rstrip("\n"),
+        ),
+        ("**Unreleased**\n\n", ""),
+        ("**Unreleased:**\n", ""),
+        ("# **Unreleased**\n", ""),
+        (None, ""),
+    ],
+    ids=[
+        "legacy",
+        "legacy-compact-asterisk",
+        "structured",
+        "empty-structured",
+        "headings-with-preamble-only",
+        "empty-structured-bom",
+        "empty-structured-with-legacy-header",
+        "empty-legacy-comment",
+        "comment-only",
+        "ordered-markers",
+        "setext-headings",
+        "thematic-breaks",
+        "reference-only",
+        "inline-code",
+        "nested-fence",
+        "linked-entry",
+        "structured-fence",
+        "fenced-example",
+        "fenced-indented-header-text",
+        "empty-legacy",
+        "legacy-header-with-colon",
+        "legacy-markdown-heading",
+        "missing",
+    ],
+)
+def test_preview_shows_only_populated_connector_notes(connector_notes, notes, preview, monkeypatch):
+    app = connector_notes.parent.parent
+    runner_temp = app.parent
+    shared_script = runner_temp / "dotgithub" / ".github" / "utils" / "update_version.py"
+    shared_script.parent.mkdir(parents=True)
+    shutil.copyfile(UPDATE_VERSION, shared_script)
+    if notes is not None:
+        connector_notes.write_text(notes)
+    (app / "release_version.txt").write_text("1.2.4\n")
+    (app / "release_notes.txt").write_text("Commit notes.\n")
+    summary = runner_temp / "summary.md"
+    monkeypatch.setenv("RUNNER_TEMP", str(runner_temp))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+
+    steps = yaml.safe_load(PUSH_WORKFLOW.read_text())["jobs"]["semantic-release-preview"]["steps"]
+    show = next(
+        step["run"] for step in steps if step["name"] == "Show release preview in job summary"
+    )
+    subprocess.run(["bash", "-e", "-o", "pipefail", "-c", show], cwd=app, check=True)
+
+    expected = (
+        "Merging this PR will release `1.2.4` with the following release notes:\n\nCommit notes."
+    )
+    if preview:
+        expected += f"\n\n### Connector release changes\n\n{preview}"
+    assert summary.read_text() == expected + "\n"
+    assert (runner_temp / "release-preview.md").read_text() == summary.read_text()
+
+
+def test_publish_workflow_changes_run_release_notes_regressions():
+    workflow = yaml.load(PUBLISHING_TESTS.read_text(), Loader=yaml.BaseLoader)
+    paths = workflow["on"]["pull_request"]["paths"]
+    assert ".github/workflows/publish.yml" in paths
+    steps = workflow["jobs"]["publishing-tests"]["steps"]
+    test_step = next(
+        step for step in steps if step.get("name") == "Check publishing and queue recovery"
+    )
+    assert ".github/test_publish_workflow.py" in test_step["run"]
+
+
+@pytest.mark.parametrize(
+    ("workflow", "job"),
+    [(WORKFLOW, "semantic-version"), (PUSH_WORKFLOW, "semantic-release-preview")],
+    ids=["publish", "preview"],
+)
+def test_release_tools_checkout_uses_the_workflow_commit(workflow, job):
+    steps = yaml.safe_load(workflow.read_text())["jobs"][job]["steps"]
+    checkout = next(
+        step["with"] for step in steps if step.get("with", {}).get("path") == "dotgithub"
+    )
+
+    assert checkout["repository"] == "${{ job.workflow_repository }}"
+    assert checkout["ref"] == "${{ job.workflow_sha }}"
 
 
 def test_semantic_release_uses_compatible_conventional_commits_preset():

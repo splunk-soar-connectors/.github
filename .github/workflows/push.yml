@@ -214,8 +214,8 @@ jobs:
       - name: Check out shared workflow files
         uses: actions/checkout@v4
         with:
-          repository: splunk-soar-connectors/.github
-          ref: main
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
           path: dotgithub
           persist-credentials: false
 
@@ -231,6 +231,14 @@ jobs:
             @semantic-release/exec \
             @semantic-release/git \
             conventional-changelog-conventionalcommits@9.3.1
+
+      - name: Set up Python for release notes
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+
+      - name: Install release notes dependencies
+        run: python -m pip install -r dotgithub/.github/utils/release-notes-requirements.txt
 
       - name: Fetch release notes refs
         working-directory: app
@@ -272,8 +280,8 @@ jobs:
             release_notes=$(<release_notes.txt)
             printf -v message 'Merging this PR will release `%s` with the following release notes:\n\n%s' "$version_number" "$release_notes"
 
-            if [[ -s release_notes/unreleased.md ]]; then
-              connector_changes=$(sed '/^\*\*Unreleased\*\*$/d' release_notes/unreleased.md)
+            connector_changes=$(python3 ../dotgithub/.github/utils/update_version.py --show-release-notes)
+            if [[ -n "$connector_changes" ]]; then
               printf -v message '%s\n\n### Connector release changes\n\n%s' "$message" "$connector_changes"
             fi
           fi

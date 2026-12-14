@@ -57,7 +57,8 @@ jobs:
         - name: Set up .github repo
           uses: actions/checkout@v4
           with:
-            repository: splunk-soar-connectors/.github
+            repository: ${{ job.workflow_repository }}
+            ref: ${{ job.workflow_sha }}
             path: dotgithub
 
         - name: Copy necessary files to app repo for semantic release
@@ -74,7 +75,7 @@ jobs:
           run: |
             npm install --save-dev semantic-release
             npm install @semantic-release/changelog @semantic-release/git @semantic-release/exec conventional-changelog-conventionalcommits@9.3.1 -D
-            pip install tomlkit
+            pip install tomlkit -r dotgithub/.github/utils/release-notes-requirements.txt
 
         - name: Run semantic-release and update version numbers
           id: release
@@ -92,7 +93,7 @@ jobs:
           # We need to clear unreleased release notes in this case
         - name: Clear unreleased notes
           run: |
-              echo "**Unreleased**" > $(pwd)/release_notes/unreleased.md
+              python update_version.py --clear-release-notes
 
         - name: Clean up
           run: |

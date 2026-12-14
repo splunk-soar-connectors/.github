@@ -1,13 +1,28 @@
 # This script updates the app json with the new version provided by semantic release, and creates release notes for that release
 # Explored but currently not using: auto-generating release notes with ${nextRelease.notes} from semantic release
+from __future__ import annotations
+
 import os
 import json
 import argparse
 import subprocess
+from collections.abc import Iterator
 from pathlib import Path
 import re
 from datetime import datetime, UTC
-import tomlkit
+from textwrap import dedent
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from markdown_it.token import Token
+
+
+UNRELEASED_NOTES = Path("release_notes/unreleased.md")
+LEGACY_HEADER = "**Unreleased**"
+LEGACY_HEADER_PATTERN = re.compile(r"(?:#{1,6}\s+)?\*\*unreleased:?\*\*:?(?:\s+#+)?", re.IGNORECASE)
+SECTION_HEADINGS = ("# Breaking Changes", "# Features", "# Bug Fixes")
+HTML_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
+HTML_TAG = re.compile(r"<[^>]+>")
 
 
 def find_app_json_name(json_filenames: list[str]) -> str:
@@ -64,6 +79,8 @@ def update_app_version_in_app_json(app_json_name: str, new_version: str) -> None
 
 
 def update_app_version_in_toml(toml_path: Path, new_version: str) -> None:
+    import tomlkit
+
     print(f"Updating {toml_path} with new version: {new_version}")
     with open(toml_path) as f:
         toml_data = tomlkit.load(f)
@@ -88,34 +105,160 @@ def update_app_version_in_readme(readme_path: Path, new_version: str) -> None:
             f.write(line)
 
 
+def section_headings(lines: list[str], tokens: list[Token]) -> list[int]:
+    return [
+        token.map[0]
+        for token in tokens
+        if token.type == "heading_open"
+        and token.level == 0
+        and token.markup == "#"
+        and token.map
+        and lines[token.map[0]].rstrip() in SECTION_HEADINGS
+    ]
+
+
+def is_legacy_header(line: str) -> bool:
+    heading, comment_start, comment = line.partition("<!--")
+    if comment_start:
+        _, comment_end, trailing = comment.partition("-->")
+        if not comment_end or trailing.strip():
+            return False
+    return LEGACY_HEADER_PATTERN.fullmatch(heading.strip()) is not None
+
+
+def find_legacy_header(notes: str) -> int | None:
+    """Find the leading legacy header after any leading standalone HTML comments."""
+    notes = notes.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+    remaining = notes.lstrip()
+    while remaining.startswith("<!--"):
+        _, end, after_comment = remaining.partition("-->")
+        if not end or after_comment.partition("\n")[0].strip():
+            return None
+        remaining = after_comment.lstrip()
+
+    if is_legacy_header(remaining.partition("\n")[0]):
+        return notes.count("\n", 0, len(notes) - len(remaining))
+    return None
+
+
+def parse_structured_notes(
+    notes: str, lines: list[str], env: dict
+) -> tuple[list[int], list[Token]]:
+    candidates = {line.rstrip() for line in lines} & set(SECTION_HEADINGS)
+    legacy_header = find_legacy_header(notes) is not None
+    if not candidates or (legacy_header and candidates != set(SECTION_HEADINGS)):
+        return [], []
+
+    # Older pinned workflows copy this file from the default branch and install only tomlkit.
+    try:
+        from markdown_it import MarkdownIt
+    except ModuleNotFoundError as error:
+        if error.name != "markdown_it":
+            raise
+        if legacy_header:
+            return [], []
+        raise SystemExit(
+            "Structured release notes require markdown-it-py. Use the updated publish workflow."
+        ) from error
+
+    tokens = MarkdownIt("commonmark").parse(notes, env)
+    headings = section_headings(lines, tokens)
+    if legacy_header and {lines[index].rstrip() for index in headings} != set(SECTION_HEADINGS):
+        return [], []
+    return headings, tokens
+
+
+def entry_lines(tokens: list[Token]) -> Iterator[int]:
+    for index, token in enumerate(tokens):
+        if not token.map:
+            continue
+        if token.type == "inline" and tokens[index - 1].type == "paragraph_open":
+            if any(
+                child.type == "image"
+                or (child.type in {"text", "code_inline"} and child.content.strip())
+                for child in token.children or []
+            ):
+                yield token.map[0]
+        elif token.type in {"fence", "code_block"} and token.content.strip():
+            yield token.map[0]
+        elif token.type == "html_block":
+            visible_text = HTML_TAG.sub("", HTML_COMMENT.sub("", token.content))
+            if visible_text.strip():
+                yield token.map[0]
+
+
+def format_release_notes(notes: str, *, preview: bool = False) -> str:
+    # Keep source Markdown intact and use parsed tokens to detect headings and visible entries.
+    notes = notes.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+    lines = notes.split("\n")
+    env = {"references": {}}
+    headings, tokens = parse_structured_notes(notes, lines, env)
+    if not headings:
+        # Legacy notes accept freeform lines, including asterisk bullets without a space.
+        if preview:
+            # Match the original preview's exact header removal and retain fenced example text.
+            body = "\n".join(line for line in notes.splitlines() if line != LEGACY_HEADER).rstrip(
+                "\n"
+            )
+        else:
+            body = "\n".join(
+                line for line in notes.splitlines() if line.strip() and not is_legacy_header(line)
+            )
+        visible = HTML_COMMENT.sub("", body)
+        return (
+            body
+            if any(
+                line.strip()
+                and not is_legacy_header(line)
+                and line.rstrip() not in SECTION_HEADINGS
+                for line in visible.splitlines()
+            )
+            else ""
+        )
+
+    entries = [line for line in entry_lines(tokens) if not is_legacy_header(lines[line])]
+    if not any(line > headings[0] for line in entries):
+        return ""
+
+    blocks = []
+    kept_ranges = []
+    for start, end in zip([0, *headings], [*headings, len(lines)], strict=True):
+        if any(start <= line < end for line in entries):
+            if start in headings:
+                body = "\n".join(lines[start + 1 : end]).strip("\n")
+                blocks.append(f"{lines[start].rstrip()}\n{body}")
+            else:
+                preamble = (line for line in lines[start:end] if not is_legacy_header(line))
+                blocks.append("\n".join(preamble).strip("\n"))
+            kept_ranges.append((start, end))
+
+    # A populated section can link to a definition under a heading omitted from the output.
+    definitions = []
+    for reference in env["references"].values():
+        start, end = reference["map"]
+        if not any(first <= start < last for first, last in kept_ranges):
+            definitions.append(dedent("\n".join(lines[start:end])))
+
+    return "\n\n".join([*definitions, *blocks])
+
+
+def reset_release_notes(notes: str) -> None:
+    notes = notes.removeprefix("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
+    lines = notes.split("\n")
+    structured, _ = parse_structured_notes(notes, lines, {})
+    header = "\n\n".join(SECTION_HEADINGS) if structured else LEGACY_HEADER
+    UNRELEASED_NOTES.write_text(header + "\n", encoding="utf-8")
+
+
 def generate_release_notes(new_version: str) -> None:
     print("Generating new release notes from unreleased.md")
-    # Get release notes from unreleased.md
-    with open("release_notes/unreleased.md") as f:
-        release_notes = f.read()
+    notes = UNRELEASED_NOTES.read_text(encoding="utf-8")
+    versioned_notes = format_release_notes(notes)
+    if not versioned_notes:
+        raise SystemExit("No valid release notes found, not adding to official release notes")
 
-    # Copy release notes to new version.md
-    with open(f"release_notes/{new_version}.md", "w") as f:
-        if not release_notes:
-            print("Release notes not formatted correctly, not adding to official release notes")
-            exit(1)
-        versioned_release_notes = []
-        for line in release_notes.splitlines():
-            if line.strip() and not ("unreleased" in line.lower() and "**" in line):
-                versioned_release_notes.append(line)
-        if versioned_release_notes:
-            for line in versioned_release_notes[:-1]:
-                f.write(line + "\n")
-            # Write the last line without a newline
-            f.write(versioned_release_notes[-1])
-        else:
-            print("No valid release notes found, not adding to official release notes")
-            exit(1)
-
-    # Clear release notes from unreleased.md
-    with open("release_notes/unreleased.md", "w") as f:
-        f.truncate(0)
-        f.write("**Unreleased**\n")
+    UNRELEASED_NOTES.with_name(f"{new_version}.md").write_text(versioned_notes, encoding="utf-8")
+    reset_release_notes(notes)
 
 
 def create_cmdline_parser() -> argparse.ArgumentParser:
@@ -124,7 +267,7 @@ def create_cmdline_parser() -> argparse.ArgumentParser:
     """
     argparser = argparse.ArgumentParser()
     argparser.add_argument(
-        "new_version", type=str, help="The new version the app json will be updated to"
+        "new_version", nargs="?", help="The new version the app json will be updated to"
     )
     argparser.add_argument(
         "release_notes",
@@ -132,6 +275,9 @@ def create_cmdline_parser() -> argparse.ArgumentParser:
         nargs="?",
         help="The release notes for the new version (optional, can also be passed via RELEASE_NOTES env var)",
     )
+    notes_mode = argparser.add_mutually_exclusive_group()
+    notes_mode.add_argument("--clear-release-notes", action="store_true")
+    notes_mode.add_argument("--show-release-notes", action="store_true")
 
     return argparser
 
@@ -189,4 +335,11 @@ def main(**kwargs):
 if __name__ == "__main__":
     parser = create_cmdline_parser()
     options = vars(parser.parse_args())
-    main(**options)
+    if options["clear_release_notes"] or options["show_release_notes"]:
+        notes = UNRELEASED_NOTES.read_text(encoding="utf-8") if UNRELEASED_NOTES.exists() else ""
+        if options["clear_release_notes"]:
+            reset_release_notes(notes)
+        else:
+            print(format_release_notes(notes, preview=True), end="")
+    else:
+        main(**options)

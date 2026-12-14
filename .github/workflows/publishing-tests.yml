@@ -10,6 +10,7 @@ on:
       - '.github/test_publish_workflow.py'
       - '.github/test_connector_distribution.py'
       - '.github/workflows/publish-existing-release.yml'
+      - '.github/workflows/publish.yml'
       - '.github/workflows/*splunkbase*.yml'
       - '.github/workflows/publishing-tests.yml'
       - '.github/workflows/push.yml'
@@ -32,7 +33,11 @@ jobs:
         with:
           python-version: '3.13'
       - name: Install publishing test dependencies
-        run: python -m pip install 'pytest>=8,<10' 'requests>=2.32.3,<3' 'backoff>=2.2.1,<3' 'packaging>=24.2,<26' 'pre-commit==4.3.0' 'pyyaml>=6,<7'
+        run: >-
+          python -m pip install
+          'pytest>=8,<10' 'requests>=2.32.3,<3' 'backoff>=2.2.1,<3' 'packaging>=24.2,<26'
+          'pre-commit==4.3.0' 'pyyaml>=6,<7'
+          -r .github/utils/release-notes-requirements.txt
       - name: Check repository hooks
         run: pre-commit run --all-files
       - name: Check publishing and queue recovery
