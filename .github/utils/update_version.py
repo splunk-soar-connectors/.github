@@ -19,6 +19,7 @@ if TYPE_CHECKING:
 
 UNRELEASED_NOTES = Path("release_notes/unreleased.md")
 LEGACY_HEADER = "**Unreleased**"
+LEGACY_HEADER_PATTERN = re.compile(r"(?:#{1,6}\s+)?\*\*unreleased:?\*\*:?(?:\s+#+)?", re.IGNORECASE)
 SECTION_HEADINGS = ("# Breaking Changes", "# Features", "# Bug Fixes")
 HTML_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
 HTML_TAG = re.compile(r"<[^>]+>")
@@ -118,7 +119,11 @@ def section_headings(lines: list[str], tokens: list[Token]) -> list[int]:
 
 def starts_with_legacy_header(lines: list[str]) -> bool:
     first_line = next((line.strip() for line in lines if line.strip()), "")
-    return first_line.casefold() == LEGACY_HEADER.casefold()
+    return is_legacy_header(first_line)
+
+
+def is_legacy_header(line: str) -> bool:
+    return LEGACY_HEADER_PATTERN.fullmatch(line.strip()) is not None
 
 
 def parse_structured_notes(
@@ -182,26 +187,21 @@ def format_release_notes(notes: str, *, preview: bool = False) -> str:
             )
         else:
             body = "\n".join(
-                line
-                for line in notes.splitlines()
-                if line.strip() and line.strip().casefold() != LEGACY_HEADER.casefold()
+                line for line in notes.splitlines() if line.strip() and not is_legacy_header(line)
             )
         visible = HTML_COMMENT.sub("", body)
         return (
             body
             if any(
-                line.strip().casefold() not in {"", LEGACY_HEADER.casefold()}
+                line.strip()
+                and not is_legacy_header(line)
                 and line.rstrip() not in SECTION_HEADINGS
                 for line in visible.splitlines()
             )
             else ""
         )
 
-    entries = [
-        line
-        for line in entry_lines(tokens)
-        if lines[line].strip().casefold() != LEGACY_HEADER.casefold()
-    ]
+    entries = [line for line in entry_lines(tokens) if not is_legacy_header(lines[line])]
     if not entries:
         return ""
 
@@ -213,7 +213,7 @@ def format_release_notes(notes: str, *, preview: bool = False) -> str:
                 body = "\n".join(lines[start + 1 : end]).strip("\n")
                 blocks.append(f"{lines[start].rstrip()}\n{body}")
             else:
-                preamble = (line for line in lines[start:end] if line.strip() != LEGACY_HEADER)
+                preamble = (line for line in lines[start:end] if not is_legacy_header(line))
                 blocks.append("\n".join(preamble).strip("\n"))
             kept_ranges.append((start, end))
 

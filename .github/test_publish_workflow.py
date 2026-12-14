@@ -148,6 +148,8 @@ def test_versioned_release_notes_and_both_reset_paths(connector_notes, notes, ve
     "notes",
     [
         "**Unreleased**\n\n",
+        "**Unreleased:**\n",
+        "# **Unreleased**\n",
         STRUCTURED_SKELETON,
         "\ufeff" + STRUCTURED_SKELETON,
         "**Unreleased**\n\n" + STRUCTURED_SKELETON,
@@ -160,6 +162,8 @@ def test_versioned_release_notes_and_both_reset_paths(connector_notes, notes, ve
     ],
     ids=[
         "legacy",
+        "legacy-header-with-colon",
+        "legacy-markdown-heading",
         "headings",
         "headings-bom",
         "headings-with-legacy-header",
@@ -221,6 +225,8 @@ def test_older_publish_workflow_can_prepare_legacy_notes_without_the_parser(conn
             LEGACY_INDENTED_FENCE_NOTES.removeprefix("**Unreleased**\n").rstrip("\n"),
         ),
         ("**Unreleased**\n\n", ""),
+        ("**Unreleased:**\n", ""),
+        ("# **Unreleased**\n", ""),
         (None, ""),
     ],
     ids=[
@@ -243,6 +249,8 @@ def test_older_publish_workflow_can_prepare_legacy_notes_without_the_parser(conn
         "fenced-example",
         "fenced-indented-header-text",
         "empty-legacy",
+        "legacy-header-with-colon",
+        "legacy-markdown-heading",
         "missing",
     ],
 )
@@ -284,6 +292,21 @@ def test_publish_workflow_changes_run_release_notes_regressions():
         step for step in steps if step.get("name") == "Check publishing and queue recovery"
     )
     assert ".github/test_publish_workflow.py" in test_step["run"]
+
+
+@pytest.mark.parametrize(
+    ("workflow", "job"),
+    [(WORKFLOW, "semantic-version"), (PUSH_WORKFLOW, "semantic-release-preview")],
+    ids=["publish", "preview"],
+)
+def test_release_tools_checkout_uses_the_workflow_commit(workflow, job):
+    steps = yaml.safe_load(workflow.read_text())["jobs"][job]["steps"]
+    checkout = next(
+        step["with"] for step in steps if step.get("with", {}).get("path") == "dotgithub"
+    )
+
+    assert checkout["repository"] == "${{ job.workflow_repository }}"
+    assert checkout["ref"] == "${{ job.workflow_sha }}"
 
 
 def test_semantic_release_uses_compatible_conventional_commits_preset():

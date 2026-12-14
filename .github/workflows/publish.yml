@@ -57,7 +57,8 @@ jobs:
         - name: Set up .github repo
           uses: actions/checkout@v4
           with:
-            repository: splunk-soar-connectors/.github
+            repository: ${{ job.workflow_repository }}
+            ref: ${{ job.workflow_sha }}
             path: dotgithub
 
         - name: Copy necessary files to app repo for semantic release

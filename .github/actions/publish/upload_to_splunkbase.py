@@ -87,12 +87,20 @@ def parse_args() -> argparse.Namespace:
 
 
 def _without_unreleased_header(notes: str) -> str:
-    lines = notes.splitlines()
-    for index, line in enumerate(lines):
-        if line.strip():
-            if line.strip().casefold() == "**unreleased**":
-                del lines[index]
+    remaining = notes.lstrip()
+    while remaining.startswith("<!--"):
+        _, end, after_comment = remaining.partition("-->")
+        if not end or after_comment.partition("\n")[0].strip():
             break
+        remaining = after_comment.lstrip()
+
+    first_note_line = notes.count("\n", 0, len(notes) - len(remaining))
+    lines = notes.splitlines()
+    if (
+        first_note_line < len(lines)
+        and lines[first_note_line].strip().casefold() == "**unreleased**"
+    ):
+        del lines[first_note_line]
     return "\n".join(lines)
 
 

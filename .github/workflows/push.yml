@@ -214,8 +214,8 @@ jobs:
       - name: Check out shared workflow files
         uses: actions/checkout@v4
         with:
-          repository: splunk-soar-connectors/.github
-          ref: main
+          repository: ${{ job.workflow_repository }}
+          ref: ${{ job.workflow_sha }}
           path: dotgithub
           persist-credentials: false
 
