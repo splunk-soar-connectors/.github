@@ -13,6 +13,12 @@ UNRELEASED_NOTES = Path("release_notes/unreleased.md")
 LEGACY_HEADER = "**Unreleased**"
 SECTION_HEADINGS = ("# Breaking Changes", "# Features", "# Bug Fixes")
 SECTION_PATTERN = re.compile(r"^(" + "|".join(SECTION_HEADINGS) + r")[ \t]*$", re.MULTILINE)
+HTML_COMMENT = re.compile(r"<!--.*?(?:-->|\Z)", re.DOTALL)
+SETEXT_HEADING = re.compile(
+    r"^ {0,3}(?!(?:[-+*]|\d{1,9}[.)]|#{1,6})[ \t])\S[^\n]*\n {0,3}(?:=+|-+)[ \t]*$",
+    re.MULTILINE,
+)
+EMPTY_MARKDOWN_LINE = re.compile(r"[-+*]|\d{1,9}[.)]|#{1,6}(?:[ \t].*)?")
 
 
 def find_app_json_name(json_filenames: list[str]) -> str:
@@ -96,8 +102,12 @@ def update_app_version_in_readme(readme_path: Path, new_version: str) -> None:
 
 
 def format_release_notes(notes: str, *, preview: bool = False) -> str:
-    preamble, *sections = SECTION_PATTERN.split(notes)
+    # Remove comments before identifying headings so examples inside them cannot split sections.
+    visible_notes = HTML_COMMENT.sub("", notes)
+    preamble, *sections = SECTION_PATTERN.split(visible_notes)
     if not sections:
+        if visible_notes.strip() in {"", LEGACY_HEADER}:
+            return ""
         # Keep the legacy preview's spacing and the versioned file's original line filtering.
         if preview:
             body = "\n".join(line for line in notes.splitlines() if line != LEGACY_HEADER)
@@ -111,10 +121,9 @@ def format_release_notes(notes: str, *, preview: bool = False) -> str:
     preamble = "\n".join(line for line in preamble.splitlines() if line.strip() != LEGACY_HEADER)
     blocks = []
     for heading, body in [("", preamble), *zip(sections[::2], sections[1::2])]:
-        visible_body = re.sub(r"<!--.*?-->", "", body, flags=re.DOTALL)
+        entry_lines = SETEXT_HEADING.sub("", body).splitlines()
         if any(
-            line.strip() and not re.fullmatch(r"[-+*]|#{1,6}(?:[ \t].*)?", line.strip())
-            for line in visible_body.splitlines()
+            line.strip() and not EMPTY_MARKDOWN_LINE.fullmatch(line.strip()) for line in entry_lines
         ):
             body = body.strip("\n")
             blocks.append(f"{heading}\n{body}" if heading else body)
@@ -122,7 +131,8 @@ def format_release_notes(notes: str, *, preview: bool = False) -> str:
 
 
 def reset_release_notes(notes: str) -> None:
-    header = "\n\n".join(SECTION_HEADINGS) if SECTION_PATTERN.search(notes) else LEGACY_HEADER
+    structured = SECTION_PATTERN.search(HTML_COMMENT.sub("", notes))
+    header = "\n\n".join(SECTION_HEADINGS) if structured else LEGACY_HEADER
     UNRELEASED_NOTES.write_text(header + "\n", encoding="utf-8")
 
 

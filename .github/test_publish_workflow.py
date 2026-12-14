@@ -23,9 +23,12 @@ WORKER_FAILURE_NOTIFIER = Path(__file__).parent / "scripts" / "notify_splunkbase
 UPDATE_VERSION = Path(__file__).parent / "utils" / "update_version.py"
 LEGACY_NOTES = "**Unreleased**\n\n* Fixed retries.\n\n* Updated help text.\n"
 STRUCTURED_SKELETON = "# Breaking Changes\n\n# Features\n\n# Bug Fixes\n"
+COMMENT_ONLY_NOTES = "# Breaking Changes\n\n# Features\n<!--\n# Bug Fixes\n- Add an entry here.\n-->\n\n# Bug Fixes\n"
+ORDERED_PLACEHOLDERS = STRUCTURED_SKELETON + "\n1.\n2)\n"
+SETEXT_PLACEHOLDERS = STRUCTURED_SKELETON + "\nHeading only\n============\n\nAnother heading\n---\n"
 STRUCTURED_NOTES = (
     "# Breaking Changes\n\n- Removed an obsolete option.\n\n"
-    "# Features\n\n<!-- Add entries here. -->\n-\n\n"
+    "# Features\n\n<!--\n# Bug Fixes\n- Add entries here.\n-->\n-\n\n"
     "# Bug Fixes\n\n- Fixed retries.\n  Retry limits are configurable.\n"
 )
 STRUCTURED_RELEASE = (
@@ -51,9 +54,19 @@ def connector_notes(tmp_path):
     ("notes", "versioned", "reset"),
     [
         (LEGACY_NOTES, "* Fixed retries.\n* Updated help text.", "**Unreleased**\n"),
+        (
+            "**Unreleased**\n<!--\n# Features\n-->\n* Updated help text.\n",
+            "<!--\n# Features\n-->\n* Updated help text.",
+            "**Unreleased**\n",
+        ),
         (STRUCTURED_NOTES, STRUCTURED_RELEASE, STRUCTURED_SKELETON),
+        (
+            "# Bug Fixes\n\n1. Fixed retries.\n---\n",
+            "# Bug Fixes\n1. Fixed retries.\n---",
+            STRUCTURED_SKELETON,
+        ),
     ],
-    ids=["legacy", "structured"],
+    ids=["legacy", "legacy-with-commented-heading", "structured", "structured-ordered-entry"],
 )
 def test_versioned_release_notes_and_both_reset_paths(connector_notes, notes, versioned, reset):
     app = connector_notes.parent.parent
@@ -73,8 +86,18 @@ def test_versioned_release_notes_and_both_reset_paths(connector_notes, notes, ve
         assert (connector_notes.parent / "1.2.4.md").read_text() == versioned
 
 
-@pytest.mark.parametrize("notes", ["**Unreleased**\n\n", STRUCTURED_SKELETON])
-def test_heading_only_release_notes_are_rejected(connector_notes, notes):
+@pytest.mark.parametrize(
+    "notes",
+    [
+        "**Unreleased**\n\n",
+        STRUCTURED_SKELETON,
+        COMMENT_ONLY_NOTES,
+        ORDERED_PLACEHOLDERS,
+        SETEXT_PLACEHOLDERS,
+    ],
+    ids=["legacy", "headings", "comment-only", "ordered-markers", "setext-headings"],
+)
+def test_release_notes_require_visible_entries(connector_notes, notes):
     connector_notes.write_text(notes)
     result = subprocess.run(
         [sys.executable, "update_version.py", "1.2.4"],
@@ -96,10 +119,22 @@ def test_heading_only_release_notes_are_rejected(connector_notes, notes):
         (LEGACY_NOTES, "\n* Fixed retries.\n\n* Updated help text."),
         (STRUCTURED_NOTES, STRUCTURED_RELEASE),
         (STRUCTURED_SKELETON, ""),
+        (COMMENT_ONLY_NOTES, ""),
+        (ORDERED_PLACEHOLDERS, ""),
+        (SETEXT_PLACEHOLDERS, ""),
         ("**Unreleased**\n\n", ""),
         (None, ""),
     ],
-    ids=["legacy", "structured", "empty-structured", "empty-legacy", "missing"],
+    ids=[
+        "legacy",
+        "structured",
+        "empty-structured",
+        "comment-only",
+        "ordered-markers",
+        "setext-headings",
+        "empty-legacy",
+        "missing",
+    ],
 )
 def test_preview_shows_only_populated_connector_notes(connector_notes, notes, preview, monkeypatch):
     app = connector_notes.parent.parent
