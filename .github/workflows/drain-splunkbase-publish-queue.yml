@@ -17,6 +17,18 @@ on:
         required: false
         default: ""
 
+      accept_google_alert_center_issue_number:
+        description: "Accept the Google Alert Center agreement and resume this blocked queue issue"
+        type: string
+        required: false
+        default: ""
+
+      reviewed_agreement_id:
+        description: "Reviewed Developer Agreement ID to accept for Google Alert Center"
+        type: string
+        required: false
+        default: ""
+
 concurrency:
   group: splunkbase-publisher-soar-connectors-default
   cancel-in-progress: false
@@ -30,7 +42,8 @@ jobs:
     if: vars.SPLUNKBASE_PUBLISH_QUEUE_ENABLED == 'true'
     timeout-minutes: 60
     runs-on: >-
-      ${{ (inputs.diagnose_issue_number || inputs.promote_issue_numbers) && fromJSON('["ubuntu-latest"]') ||
+      ${{ (inputs.diagnose_issue_number || inputs.promote_issue_numbers ||
+      inputs.accept_google_alert_center_issue_number || inputs.reviewed_agreement_id) && fromJSON('["ubuntu-latest"]') ||
       fromJSON(format('["codebuild-integration-tests-{0}-{1}","image:custom-linux-875003031410.dkr.ecr.us-west-2.amazonaws.com/soar-connectors/pytest:f7150dbb7f347d35f8f4bb285d36985ecd4cf231"]', github.run_id, github.run_attempt)) }}
     steps:
       - name: Check out queue implementation
@@ -40,9 +53,12 @@ jobs:
         env:
           DIAGNOSE_ISSUE_NUMBER: ${{ inputs.diagnose_issue_number }}
           PROMOTE_ISSUE_NUMBERS: ${{ inputs.promote_issue_numbers }}
+          ACCEPT_GOOGLE_ALERT_CENTER_ISSUE_NUMBER: ${{ inputs.accept_google_alert_center_issue_number }}
+          REVIEWED_AGREEMENT_ID: ${{ inputs.reviewed_agreement_id }}
         run: |
           python -m pip install "uv==0.12.0"
-          if [ -n "$DIAGNOSE_ISSUE_NUMBER" ] || [ -n "$PROMOTE_ISSUE_NUMBERS" ]; then
+          if [ -n "$DIAGNOSE_ISSUE_NUMBER" ] || [ -n "$PROMOTE_ISSUE_NUMBERS" ] ||
+             [ -n "$ACCEPT_GOOGLE_ALERT_CENTER_ISSUE_NUMBER" ] || [ -n "$REVIEWED_AGREEMENT_ID" ]; then
             exit 0
           fi
           if command -v yum >/dev/null 2>&1; then
@@ -66,7 +82,20 @@ jobs:
           SEND_RELEASE_MESSAGE: ${{ vars.SEND_RELEASE_MESSAGE }}
           DIAGNOSE_ISSUE_NUMBER: ${{ inputs.diagnose_issue_number }}
           PROMOTE_ISSUE_NUMBERS: ${{ inputs.promote_issue_numbers }}
+          ACCEPT_GOOGLE_ALERT_CENTER_ISSUE_NUMBER: ${{ inputs.accept_google_alert_center_issue_number }}
+          REVIEWED_AGREEMENT_ID: ${{ inputs.reviewed_agreement_id }}
         run: |
+          if [ -n "$ACCEPT_GOOGLE_ALERT_CENTER_ISSUE_NUMBER" ] || [ -n "$REVIEWED_AGREEMENT_ID" ]; then
+            if [ -n "$DIAGNOSE_ISSUE_NUMBER" ] || [ -n "$PROMOTE_ISSUE_NUMBERS" ] ||
+               [ -z "$ACCEPT_GOOGLE_ALERT_CENTER_ISSUE_NUMBER" ] || [ -z "$REVIEWED_AGREEMENT_ID" ]; then
+              echo "Provide both agreement acceptance inputs and leave other inputs empty."
+              exit 1
+            fi
+            uv run .github/scripts/drain_splunkbase_publish_queue.py accept-google-alert-center-agreement \
+              --issue-number "$ACCEPT_GOOGLE_ALERT_CENTER_ISSUE_NUMBER" \
+              --reviewed-agreement-id "$REVIEWED_AGREEMENT_ID"
+            exit $?
+          fi
           if [ -n "$DIAGNOSE_ISSUE_NUMBER" ] && [ -n "$PROMOTE_ISSUE_NUMBERS" ]; then
             echo "Choose diagnostics or default promotion, not both."
             exit 1

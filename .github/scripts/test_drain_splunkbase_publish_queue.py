@@ -360,6 +360,70 @@ def test_draft_queue_rate_limit_retains_app_identity_for_safe_retry(tmp_path, mo
     queue.complete.assert_called_once()
 
 
+@pytest.mark.parametrize(
+    ("failure_reason", "accept_error"),
+    [
+        ('Splunkbase POST returned HTTP 400: {"agreement_version":["Signed agreement version is outdated."]}', False),
+        ('Splunkbase POST returned HTTP 400: {"agreement_version":["Signed agreement version is outdated."]}', True),
+        ("Splunkbase POST result is unknown", False),
+    ],
+)
+def test_agreement_recovery_only_resumes_confirmed_rejection_after_acceptance(
+    monkeypatch, failure_reason, accept_error
+):
+    state = {
+        "publication_flow": MODULE.FLOW,
+        "pending_operation": "submit_draft",
+        "splunkbase_app_id": 11,
+        "package_id": 22,
+        "release_id": 33,
+    }
+    item = SimpleNamespace(
+        issue_number=945,
+        repository=MODULE.GOOGLE_ALERT_CENTER_REPOSITORY,
+        appid=MODULE.GOOGLE_ALERT_CENTER_APP_GUID,
+        verification=state,
+        attempts=[{"failure_reason": failure_reason}],
+    )
+    queue = Mock()
+    queue.get_item.return_value = item
+    client = Mock()
+    client.get_app.return_value = {"id": 11, "app_id": item.appid, "draft": True}
+    monkeypatch.setattr(MODULE, "queue_from_environment", lambda: queue)
+    monkeypatch.setattr(MODULE, "DraftSplunkbase", lambda *args, **kwargs: client)
+    monkeypatch.setenv("SPLUNKBASE_USER", "test-user")
+    monkeypatch.setenv("SPLUNKBASE_PASSWORD", "test-password")
+    args = SimpleNamespace(issue_number=945, reviewed_agreement_id=35)
+
+    def accept(app_id, agreement_id):
+        assert (app_id, agreement_id) == (11, 35)
+        queue.verify.assert_not_called()
+        if accept_error:
+            raise MODULE.SplunkbaseAmbiguousUpload("Acceptance result is unknown")
+
+    client.accept_current_owner_agreement.side_effect = accept
+    if failure_reason.endswith("unknown"):
+        with pytest.raises(MODULE.SplunkbaseValidationFailed, match="No definitive"):
+            MODULE.accept_google_alert_center_agreement(args)
+        client.accept_current_owner_agreement.assert_not_called()
+    else:
+        assert MODULE.accept_google_alert_center_agreement(args) == int(accept_error)
+        client.accept_current_owner_agreement.assert_called_once()
+
+    queue.get_item.assert_called_once_with(945, require_blocked=True)
+    if accept_error or failure_reason.endswith("unknown"):
+        queue.verify.assert_not_called()
+    else:
+        queue.verify.assert_called_once()
+        assert queue.verify.call_args.args[1] == {
+            **state,
+            "pending_operation": "",
+            "status": "verifying",
+        }
+    assert state["pending_operation"] == "submit_draft"
+    client.submit_draft.assert_not_called()
+
+
 def interrupted_item():
     item = verifying_item()
     item.verification = None

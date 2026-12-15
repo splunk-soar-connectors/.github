@@ -375,11 +375,16 @@ class GitHubIssuePublishQueue:
         )
         return item
 
-    def get_item(self, issue_number: int) -> PublishQueueItem:
+    def get_item(self, issue_number: int, *, require_blocked: bool = False) -> PublishQueueItem:
         issue = self.client.request(
             "GET",
             f"{self.repo_path}/issues/{issue_number}",
         )
+        if require_blocked and (
+            issue.get("state") != "open"
+            or not {QUEUE_MARKER, QUEUE_STATES["blocked"]} <= self._label_names(issue)
+        ):
+            raise ValueError(f"Queue issue #{issue_number} is not open and blocked")
         item = _decode_body(issue.get("body") or "")
         item.issue_number = issue_number
         return item

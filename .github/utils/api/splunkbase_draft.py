@@ -4,6 +4,7 @@ Contract: https://stage.splunkbase.splunk.com/api-docs-v2/
 """
 
 from datetime import datetime, timedelta, UTC
+import json
 import logging
 from pathlib import Path
 import re
@@ -28,6 +29,57 @@ from .splunkbase import (
 
 def path_id(value):
     return quote(str(value), safe="")
+
+
+def _is_draft_submit(method, path):
+    return method.upper() == "POST" and re.fullmatch(r"apps/[^/]+/submit/?", path) is not None
+
+
+def _safe_error_summary(response):
+    """Extract bounded error details while redacting common secret fields."""
+
+    try:
+        payload = response.json()
+    except ValueError:
+        payload = None
+
+    sensitive_key = re.compile(r"password|token|secret|authorization|cookie|credential", re.I)
+    sensitive_text_value = re.compile(
+        r"""(?ix)
+        (["']?(?:password|token|secret|authorization|cookie|credential)["']?\s*[:=]\s*)
+        ("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[^,}\s]+)
+        """
+    )
+    bearer_token = re.compile(r"(?i)(\bbearer\s+)[A-Za-z0-9._~+/-]+=*")
+
+    def sanitize(value):
+        if isinstance(value, dict):
+            return {
+                key: sanitize(item)
+                for key, item in value.items()
+                if isinstance(key, str) and not sensitive_key.search(key)
+            }
+        if isinstance(value, list):
+            return [sanitize(item) for item in value]
+        if isinstance(value, str):
+            return value[:1000]
+        if value is None or isinstance(value, (bool, int, float)):
+            return value
+        return str(value)[:1000]
+
+    if isinstance(payload, dict):
+        keys = ("result", "message", "error", "errors", "detail", "validation_errors", "details")
+        summary = {key: sanitize(payload[key]) for key in keys if key in payload}
+        if summary:
+            return json.dumps(summary, ensure_ascii=False, separators=(",", ":"))[:2000]
+
+    # Some submit failures are plain text or use a response schema outside the
+    # known error keys. This fallback is only called for the draft submit route.
+    body = response.text[:4000]
+    body = sensitive_text_value.sub(r'\1"[REDACTED]"', body)
+    body = bearer_token.sub(r"\1[REDACTED]", body)
+    body = " ".join(body.split())
+    return body[:2000] or None
 
 
 class DraftSplunkbase(Splunkbase):
@@ -88,7 +140,7 @@ class DraftSplunkbase(Splunkbase):
                 ) from None
         return {"Authorization": f"Bearer {data['token']}"}
 
-    def request(self, method, path, *, authenticated=True, **kwargs):
+    def request(self, method, path, *, authenticated=True, response_type=dict, **kwargs):
         if (
             authenticated
             and self.expires_at
@@ -145,8 +197,24 @@ class DraftSplunkbase(Splunkbase):
                 if response.status_code >= 500 or 300 <= response.status_code < 400
                 else SplunkbaseValidationFailed
             )
+            # Only failed draft submission responses may contain publisher
+            # validation details worth logging; other endpoints stay body-free.
+            response_summary = (
+                _safe_error_summary(response) if _is_draft_submit(method, path) else None
+            )
+            if response_summary:
+                logging.error(
+                    "Splunkbase API error response: method=%s path=%s status_code=%s "
+                    "request_id=%s response=%s",
+                    method,
+                    path,
+                    response.status_code,
+                    request_id,
+                    response_summary,
+                )
             raise error(
-                f"Splunkbase {method} returned HTTP {response.status_code}",
+                f"Splunkbase {method} returned HTTP {response.status_code}"
+                + (f": {response_summary}" if response_summary else ""),
                 status_code=response.status_code,
                 request_id=request_id,
             )
@@ -158,7 +226,7 @@ class DraftSplunkbase(Splunkbase):
         except ValueError:
             error = SplunkbaseResponseError if method == "GET" else SplunkbaseAmbiguousUpload
             raise error(f"Splunkbase {method} returned unreadable JSON") from None
-        if not isinstance(result, dict):
+        if not isinstance(result, response_type):
             raise SplunkbaseResponseError("Splunkbase returned an invalid response shape")
         return result
 
@@ -334,6 +402,32 @@ class DraftSplunkbase(Splunkbase):
         ):
             raise SplunkbaseResponseError("Splunkbase did not report required fields")
         return missing
+
+    def accept_current_owner_agreement(self, app_id, reviewed_agreement_id):
+        """Record the owner's acceptance of the explicitly reviewed version."""
+        current = self.request("GET", "agreement/", authenticated=False).get("agreement")
+        if not isinstance(current, dict) or not current.get("version_string"):
+            raise SplunkbaseResponseError("Splunkbase did not report the current Developer Agreement")
+        if current.get("id") != reviewed_agreement_id:
+            raise SplunkbaseValidationFailed(
+                "Current Developer Agreement differs from the reviewed ID; "
+                "review the current agreement before accepting"
+            )
+
+        version = current["version_string"]
+        path = f"apps/{path_id(app_id)}/agreements/"
+        history = self.request("GET", path, response_type=list)
+        if not isinstance(history, list) or any(
+            not isinstance(record, dict) or not isinstance(record.get("version_string"), str)
+            for record in history
+        ):
+            raise SplunkbaseResponseError("Splunkbase returned invalid agreement history")
+        if any(record["version_string"] == version for record in history):
+            logging.info("Developer Agreement %s was already accepted for draft %s.", version, app_id)
+            return
+
+        self.request("POST", f"{path}{path_id(reviewed_agreement_id)}/owner_accept/")
+        logging.info("Developer Agreement %s accepted for draft %s.", version, app_id)
 
     def submit_draft(self, app_id):
         return self.request("POST", f"apps/{path_id(app_id)}/submit/", json={})
