@@ -312,6 +312,11 @@ def advance_publication(client, artifact, manifest, metadata, release_notes, sta
         if app.get(field):
             listing_metadata.pop(field, None)
     mutation("metadata", lambda: client.patch_metadata(app_id, listing_metadata))
+    # Remove this placeholder when Splunkbase fixes OSS approval validation for SOAR.
+    mutation(
+        "oss_approval_url",
+        lambda: client.set_oss_approval_url(app_id, "https://splunk.atlassian.net/browse/OSS-1"),
+    )
     mutation(
         "release_metadata",
         lambda: client.publish_release(

@@ -129,6 +129,18 @@ def test_submit_accepts_empty_success_response(client):
         assert client.submit_draft(11) == {}
 
 
+def test_oss_approval_url_updates_only_app_ownership(client):
+    client.request = Mock()
+
+    client.set_oss_approval_url(11, "https://jira.example.test/browse/OSS-1")
+
+    client.request.assert_called_once_with(
+        "PATCH",
+        "apps/11/ownership/",
+        json={"oss_approval_url": "https://jira.example.test/browse/OSS-1"},
+    )
+
+
 def test_response_diagnostics_exclude_headers_and_body(client, caplog):
     session = Mock(headers={})
     result = response(503, {"detail": "sensitive server text"})
