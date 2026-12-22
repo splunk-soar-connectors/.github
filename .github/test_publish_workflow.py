@@ -390,6 +390,31 @@ def test_sdk_pytest_allows_only_no_tests_collected():
     assert 'exit "$pytest_exit_code"' in pytest_step
 
 
+def test_publication_requires_a_new_release_before_building():
+    jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+    build = jobs["build"]
+
+    assert build["needs"] == "semantic-version"
+    assert build["if"] == (
+        "github.event.repository.name != 'connector-template' && "
+        "needs.semantic-version.outputs.release_version != '' && "
+        "needs.semantic-version.outputs.release_commit != ''"
+    )
+    assert jobs["publish"]["needs"] == "build"
+    assert jobs["enqueue-publish"]["needs"] == "build"
+
+
+def test_build_detects_app_type_from_the_release_checkout():
+    jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+    checkout, detect = jobs["build"]["steps"][:2]
+
+    assert checkout["uses"] == "actions/checkout@v4"
+    assert checkout["with"]["ref"] == "${{ needs.semantic-version.outputs.release_commit }}"
+    assert detect["id"] == "detect"
+    direct_checkout = jobs["publish"]["steps"][0]
+    assert direct_checkout["with"]["ref"] == "${{ needs.build.outputs.commit_sha }}"
+
+
 def test_enqueue_uses_the_commit_that_created_the_artifact():
     workflow = WORKFLOW.read_text()
     build = workflow.split("\n  build:\n", 1)[1].split("\n  publish:\n", 1)[0]
