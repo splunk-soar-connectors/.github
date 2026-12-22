@@ -298,55 +298,6 @@ def test_draft_queue_stays_open_until_the_release_is_public(tmp_path, monkeypatc
     )
 
 
-@pytest.mark.parametrize(
-    ("missing_before", "missing_after", "configured", "patched", "submitted"),
-    [
-        ([], [], True, False, True),
-        (["oss_approval_url"], [], True, True, True),
-        (["oss_approval_url"], ["oss_approval_url"], True, True, False),
-        (["oss_approval_url"], ["categories"], True, True, False),
-        (["oss_approval_url"], [], False, False, False),
-        (["oss_approval_url", "categories"], [], True, False, False),
-    ],
-)
-def test_draft_queue_oss_approval_workaround(
-    tmp_path, monkeypatch, missing_before, missing_after, configured, patched, submitted
-):
-    queue, item, args, client = draft_queue_setup(tmp_path, monkeypatch)
-    item.verification = {
-        "publication_flow": "draft_v2",
-        "splunkbase_app_id": 11,
-        "package_id": 22,
-        "release_id": 33,
-    }
-    url = "https://jira.example.test/browse/OSS-1"
-    monkeypatch.setenv("SPLUNKBASE_SOAR_OSS_APPROVAL_URL", url if configured else "")
-    ownership = Mock()
-    ownership.attach_mock(Mock(side_effect=[missing_before, missing_after]), "required_fields")
-    ownership.attach_mock(Mock(), "set_oss_approval_url")
-    ownership.attach_mock(Mock(wraps=client.submit_draft), "submit_draft")
-    client.required_fields = ownership.required_fields
-    client.set_oss_approval_url = ownership.set_oss_approval_url
-    client.submit_draft = ownership.submit_draft
-
-    assert MODULE.publish_draft_item(queue, item, args) == (0 if submitted else 1)
-    expected_calls = [call.required_fields(11)]
-    if patched:
-        expected_calls.extend([call.set_oss_approval_url(11, url), call.required_fields(11)])
-    if submitted:
-        expected_calls.append(call.submit_draft(11))
-        queue.block.assert_not_called()
-    else:
-        remaining = missing_after if patched else missing_before
-        assert queue.block.call_args.args[1]["failure_reason"] == (
-            "Draft is missing required metadata: " + ", ".join(remaining)
-        )
-    assert ownership.mock_calls == expected_calls
-    assert "s3" not in client.calls
-    assert "register" not in client.calls
-    queue.complete.assert_not_called()
-
-
 @pytest.mark.parametrize("existing_listing", [False, True])
 @pytest.mark.parametrize("length", [68200, 128418])
 def test_draft_queue_publishes_oversized_readme_without_rebuilding(

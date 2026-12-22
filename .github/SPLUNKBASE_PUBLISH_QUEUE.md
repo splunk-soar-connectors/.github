@@ -218,15 +218,6 @@ Connector category strings are not converted to Splunkbase numeric category IDs.
 Missing categories, compatibility, contact information, or other required listing
 metadata are reported for the listing owner to complete before resuming.
 
-If Splunkbase incorrectly reports `oss_approval_url` as the sole missing field
-on a SOAR draft, set the optional `SPLUNKBASE_SOAR_OSS_APPROVAL_URL` Actions secret
-in the central queue repository to the temporary URL supplied by App Hosting.
-The worker updates the draft's ownership metadata and checks required fields
-again before submission. For an item blocked by this check with a saved release
-ID, replace `splunkbase-blocked` with `splunkbase-verifying` and preserve the
-checkpoint so the worker resumes the existing draft. Clear the secret after
-Splunkbase fixes the validation.
-
 #### Durable recovery
 
 The queue stores `publication_flow=draft_v2`, the pending operation, app/package/

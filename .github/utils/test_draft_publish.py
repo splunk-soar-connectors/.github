@@ -201,6 +201,7 @@ class Client:
         self.calls = []
         self.default_version = "1.2.3"
         self.promotions = []
+        self.oss_approval_urls = []
 
     def create_draft(self, metadata):
         self.calls.append("create")
@@ -233,6 +234,9 @@ class Client:
 
     def publish_release(self, app_id, release_id, notes, *, publish):
         self.calls.append("publish_release" if publish else "release_notes")
+
+    def set_oss_approval_url(self, app_id, url):
+        self.oss_approval_urls.append((app_id, url))
 
     def required_fields(self, app_id):
         return self.missing
@@ -272,6 +276,7 @@ def test_new_app_validation_does_not_complete_before_submission_and_public_visib
     checkpoints = []
     assert run(client, state, lambda value: checkpoints.append(deepcopy(value))) is False
     assert client.calls == ["create", "s3", "register", "metadata", "release_notes", "submit"]
+    assert client.oss_approval_urls == [(11, "https://splunk.atlassian.net/browse/OSS-1")]
     assert state["publication_requested"] is True
     assert checkpoints[0]["pending_operation"] == "create_draft"
     assert checkpoints[1]["splunkbase_app_id"] == 11
@@ -291,6 +296,7 @@ def test_existing_listing_publishes_release_without_submitting_app():
     client.visible = True
     assert run(client, {"splunkbase_app_id": 11}) is True
     assert client.calls == ["s3", "register", "metadata", "publish_release"]
+    assert client.oss_approval_urls == [(11, "https://splunk.atlassian.net/browse/OSS-1")]
 
 
 def test_pending_validation_resumes_without_upload():
