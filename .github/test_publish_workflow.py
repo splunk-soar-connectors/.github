@@ -404,6 +404,21 @@ def test_publication_requires_a_new_release_before_building():
     assert jobs["enqueue-publish"]["needs"] == "build"
 
 
+def test_connectors_can_skip_both_splunkbase_publish_paths():
+    workflow = yaml.load(WORKFLOW.read_text(), Loader=yaml.BaseLoader)
+    publish_input = workflow["on"]["workflow_call"]["inputs"]["publish_to_splunkbase"]
+    assert publish_input["type"] == "boolean"
+    assert publish_input["default"] == "true"
+
+    jobs = workflow["jobs"]
+    assert jobs["publish"]["if"] == (
+        "inputs.publish_to_splunkbase && vars.SPLUNKBASE_PUBLISH_QUEUE_ENABLED != 'true'"
+    )
+    assert jobs["enqueue-publish"]["if"] == (
+        "inputs.publish_to_splunkbase && vars.SPLUNKBASE_PUBLISH_QUEUE_ENABLED == 'true'"
+    )
+
+
 def test_build_detects_app_type_from_the_release_checkout():
     jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
     checkout, detect = jobs["build"]["steps"][:2]
