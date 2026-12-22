@@ -100,17 +100,22 @@ jobs:
               rm -rf dotgithub
               rm -f update_version.py
 
-  detect-app-type:
+  build:
+    # connector-template intentionally uses a sentinel app ID and is not a publishable app.
+    if: >-
+      github.event.repository.name != 'connector-template' &&
+      needs.semantic-version.outputs.release_version != '' &&
+      needs.semantic-version.outputs.release_commit != ''
     runs-on: ubuntu-latest
+    needs: semantic-version
     outputs:
-      is_sdkfied: ${{ steps.detect.outputs.is_sdkfied }}
-      uv_lock_directory: ${{ steps.detect.outputs.uv_lock_directory }}
+      commit_sha: ${{ steps.source.outputs.commit_sha }}
     steps:
       - name: Check out app repo
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          ref: main
+          ref: ${{ needs.semantic-version.outputs.release_commit }}
 
       - name: Detect App Type
         id: detect
@@ -136,24 +141,6 @@ jobs:
           echo "App detection completed"
         shell: bash
 
-  build:
-    # connector-template intentionally uses a sentinel app ID and is not a publishable app.
-    if: github.event.repository.name != 'connector-template'
-    runs-on: ubuntu-latest
-    needs: [semantic-version, detect-app-type]
-    outputs:
-      commit_sha: ${{ steps.source.outputs.commit_sha }}
-    env:
-      IS_SDKFIED: ${{ needs.detect-app-type.outputs.is_sdkfied }}
-      UV_LOCK_DIRECTORY: ${{ needs.detect-app-type.outputs.uv_lock_directory }}
-    steps:
-      - name: Check out app repo
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          # Keep the package source aligned with the versioned release.
-          ref: ${{ needs.semantic-version.outputs.release_commit || 'main' }}
-
       - name: Record immutable build source
         id: source
         run: echo "commit_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
@@ -164,27 +151,29 @@ jobs:
           python-version: '3.13'
 
       - name: Cache pip
-        if: env.IS_SDKFIED == 'false'
+        if: steps.detect.outputs.is_sdkfied == 'false'
         uses: actions/cache@v4
         with:
           path: ~/.cache/pip
           key: ${{ runner.os }}-pip-${{ hashFiles('**/requirements.txt') }}
 
       - name: Build Application
-        if: env.IS_SDKFIED == 'false'
+        if: steps.detect.outputs.is_sdkfied == 'false'
         uses: splunk-soar-connectors/.github/.github/actions/build-app@main
 
       - name: Setup SDKfied App Environment
-        if: env.IS_SDKFIED == 'true'
+        if: steps.detect.outputs.is_sdkfied == 'true'
         uses: splunk-soar-connectors/.github/.github/actions/sdkfied-app-setup@main
         with:
-          uv_lock_directory: ${{ env.UV_LOCK_DIRECTORY }}
+          uv_lock_directory: ${{ steps.detect.outputs.uv_lock_directory }}
 
       - name: Build SDK app
-        if: env.IS_SDKFIED == 'true'
+        if: steps.detect.outputs.is_sdkfied == 'true'
+        env:
+          UV_LOCK_DIRECTORY: ${{ steps.detect.outputs.uv_lock_directory }}
         run: |
 
-          cd "${{ env.UV_LOCK_DIRECTORY }}"
+          cd "$UV_LOCK_DIRECTORY"
           echo "Building SDKfied app using soarapps CLI"
           uv run soarapps package build . --output-file /tmp/${{ github.event.repository.name }}.tgz
           echo "SDKfied app build completed successfully"
@@ -283,7 +272,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          ref: main
+          ref: ${{ needs.build.outputs.commit_sha }}
 
       - name: Download app tar file for upload
         uses: actions/download-artifact@v4
