@@ -224,7 +224,9 @@ def validated_release_id(client, app_id, app_guid, version, response):
     return release_id or version
 
 
-def advance_publication(client, artifact, manifest, metadata, release_notes, state, checkpoint):
+def advance_publication(
+    client, artifact, manifest, metadata, release_notes, state, checkpoint, *, oss_approval_url=""
+):
     """Advance one publication; checkpoint every externally visible mutation.
 
     Unknown non-idempotent outcomes require operator reconciliation. Safe PATCH
@@ -320,6 +322,13 @@ def advance_publication(client, artifact, manifest, metadata, release_notes, sta
     )
     if app.get("draft") is True:
         missing = client.required_fields(app_id)
+        # Splunkbase can incorrectly require employee OSS approval for SOAR drafts.
+        if missing == ["oss_approval_url"] and oss_approval_url:
+            logging.warning("Applying the temporary Splunkbase OSS approval workaround.")
+            mutation(
+                "oss_approval_url", lambda: client.set_oss_approval_url(app_id, oss_approval_url)
+            )
+            missing = client.required_fields(app_id)
         if missing:
             raise SplunkbaseValidationFailed(
                 "Draft is missing required metadata: " + ", ".join(missing)

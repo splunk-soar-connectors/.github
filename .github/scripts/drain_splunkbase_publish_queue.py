@@ -641,10 +641,18 @@ def publish_draft_item(queue, item, args):
             )
             checkpoint(state)
 
+        oss_approval_url = os.getenv("SPLUNKBASE_SOAR_OSS_APPROVAL_URL", "").strip()
         deadline = time.monotonic() + VERIFICATION_POLL_TIMEOUT_SECONDS
         while True:
             if advance_publication(
-                client, args.artifact, manifest, metadata, release_notes, state, checkpoint
+                client,
+                args.artifact,
+                manifest,
+                metadata,
+                release_notes,
+                state,
+                checkpoint,
+                oss_approval_url=oss_approval_url,
             ):
                 return finalize_publication(queue, client, item, args, state, utc_now())
             remaining = deadline - time.monotonic()

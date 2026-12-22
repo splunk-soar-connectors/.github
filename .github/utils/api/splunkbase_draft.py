@@ -316,6 +316,11 @@ class DraftSplunkbase(Splunkbase):
     def patch_metadata(self, app_id, metadata):
         return self.request("PATCH", f"apps/{path_id(app_id)}/", json=metadata)
 
+    def set_oss_approval_url(self, app_id, url):
+        return self.request(
+            "PATCH", f"apps/{path_id(app_id)}/ownership/", json={"oss_approval_url": url}
+        )
+
     def publish_release(self, app_id, release_id, release_notes, *, publish=True):
         metadata = {"release_notes": release_notes}
         if publish:
